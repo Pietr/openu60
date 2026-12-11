@@ -113,6 +113,8 @@ pub struct Manifest {
     pub build: u32,
     pub version: String,
     #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
     pub upstream_version: String,
     #[serde(default)]
     pub upstream_sha: String,
@@ -181,8 +183,17 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+pub fn is_valid_pub_key_hex(key: Option<&str>) -> bool {
+    key.map(str::trim)
+        .is_some_and(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub fn supported() -> bool {
-    CHANNEL == "intl" || CHANNEL == "public" || CHANNEL == "relay"
+    match CHANNEL {
+        "intl" => is_valid_pub_key_hex(FORK_PUBLIC_KEY_HEX),
+        "public" | "relay" => true,
+        _ => false,
+    }
 }
 
 fn http(connect: Duration, whole: Duration) -> ureq::Agent {
@@ -279,10 +290,26 @@ fn is_fork_release_tag(tag: &str) -> bool {
 }
 
 fn verify_with_key(body: &[u8], sig_b64: &[u8], key_hex: &str) -> Result<(), String> {
+    let trimmed_hex = key_hex.trim();
+    if !is_valid_pub_key_hex(Some(trimmed_hex)) {
+        return Err("bad key: must be 64 hex chars".to_string());
+    }
+    let sig_str = std::str::from_utf8(sig_b64)
+        .map_err(|_| "signature is not valid UTF-8".to_string())?
+        .trim();
+    if sig_str.is_empty() {
+        return Err("empty signature".to_string());
+    }
     let sig = base64::engine::general_purpose::STANDARD
-        .decode(String::from_utf8_lossy(sig_b64).trim())
+        .decode(sig_str)
         .map_err(|_| "signature is not base64".to_string())?;
-    let key = hex::decode(key_hex).map_err(|_| "bad key".to_string())?;
+    if sig.len() != 64 {
+        return Err("invalid Ed25519 signature length".to_string());
+    }
+    let key = hex::decode(trimmed_hex).map_err(|_| "bad key".to_string())?;
+    if key.len() != 32 {
+        return Err("bad key length".to_string());
+    }
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(body, &sig)
         .map_err(|_| "update signature is not valid".to_string())
@@ -291,25 +318,110 @@ fn verify_with_key(body: &[u8], sig_b64: &[u8], key_hex: &str) -> Result<(), Str
 fn verify_sha256sums(sums_text: &str, files: &[FileEntry]) -> Result<(), String> {
     let mut map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for line in sums_text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
         let mut parts = line.split_whitespace();
         if let (Some(hash), Some(name)) = (parts.next(), parts.next()) {
-            let clean = name.trim_start_matches('*');
-            map.insert(clean.to_string(), hash.to_ascii_lowercase());
+            if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let clean = name.trim_start_matches('*');
+                map.insert(clean.to_string(), hash.to_ascii_lowercase());
+            }
         }
     }
     for f in files {
         let fname = f.url.rsplit('/').next().unwrap_or(&f.name);
-        if let Some(expected) = map.get(fname) {
-            if expected != &f.sha256.to_ascii_lowercase() {
-                return Err(format!("checksum mismatch between manifest and SHA256SUMS for {fname}"));
-            }
+        let Some(expected) = map.get(fname) else {
+            return Err(format!("SHA256SUMS missing entry for {fname}"));
+        };
+        if expected != &f.sha256.to_ascii_lowercase() {
+            return Err(format!("checksum mismatch between manifest and SHA256SUMS for {fname}"));
         }
     }
     Ok(())
 }
 
+fn validate_channel_files(
+    m: &Manifest,
+    channel: &str,
+    required_https_prefix: Option<&str>,
+    allow_plain_http: bool,
+) -> Result<Vec<FileEntry>, String> {
+    let files = m.channels.get(channel).cloned().ok_or_else(|| format!("no files for channel {channel}"))?;
+    if files.is_empty() {
+        return Err(format!("empty file list for channel {channel}"));
+    }
+    for f in &files {
+        if target(&f.name).is_none() {
+            return Err(format!("unexpected file {}", f.name));
+        }
+        let scheme_ok = f.url.starts_with("https://") || (allow_plain_http && f.url.starts_with("http://"));
+        let sha_ok = f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        if !scheme_ok || !sha_ok || f.size == 0 {
+            return Err(format!("bad entry for {}", f.name));
+        }
+        if let Some(prefix) = required_https_prefix {
+            let Some(tail) = f.url.strip_prefix(prefix) else {
+                return Err(format!("refusing non-fork URL for {}: {}", f.name, f.url));
+            };
+            if tail.is_empty()
+                || tail.contains('/')
+                || tail.contains('\\')
+                || tail.contains("..")
+                || tail.contains(['?', '#'])
+            {
+                return Err(format!("refusing malformed asset URL for {}: {}", f.name, f.url));
+            }
+        }
+    }
+    if !files.iter().any(|f| f.name == "zte-agent") {
+        return Err("release has no agent".into());
+    }
+    Ok(files)
+}
+
+/// Fail-closed verification of a downloaded fork manifest, its detached Ed25519 signature,
+/// metadata consistency (`channel`, `build`, `tag`/`version`), asset URLs, and `SHA256SUMS`.
+fn validate_and_decode_fork_manifest(
+    body: &[u8],
+    sig_b64: Option<&[u8]>,
+    sums_text: Option<&str>,
+    expected_tag: &str,
+    expected_prefix: &str,
+    expected_channel: &str,
+    pub_hex: Option<&str>,
+) -> Result<Manifest, String> {
+    let key_hex = pub_hex
+        .map(str::trim)
+        .filter(|k| is_valid_pub_key_hex(Some(k)))
+        .ok_or_else(|| "fork public key missing or invalid; refusing unverified OTA".to_string())?;
+    let sig = sig_b64.ok_or_else(|| "fork-manifest.json.sig missing in release; refusing unverified OTA".to_string())?;
+    verify_with_key(body, sig, key_hex)?;
+
+    let mut m: Manifest = serde_json::from_slice(body).map_err(|e| format!("fork-manifest.json: {e}"))?;
+    m.tag = expected_tag.to_string();
+    if m.build == 0 {
+        return Err("manifest build number must be > 0".into());
+    }
+    if m.channel != expected_channel {
+        return Err(format!("unexpected manifest channel '{}' (expected '{expected_channel}')", m.channel));
+    }
+    match (parse_intl_version(&m.version), parse_intl_version(expected_tag)) {
+        (Some(mv), Some(tv)) if mv == tv => {}
+        _ => return Err(format!("manifest version '{}' does not match release tag '{expected_tag}'", m.version)),
+    }
+    let files = validate_channel_files(&m, expected_channel, Some(expected_prefix), false)?;
+    let sums = sums_text.ok_or_else(|| "SHA256SUMS missing in release; refusing unverified OTA".to_string())?;
+    verify_sha256sums(sums, &files)?;
+    Ok(m)
+}
+
 /// Checks the fork's GitHub Releases API for the newest `intl-v*` / `pl-v*` release.
 fn fetch_fork_manifest() -> Result<(Manifest, Vec<String>), String> {
+    if !is_valid_pub_key_hex(FORK_PUBLIC_KEY_HEX) {
+        return Err("fork Ed25519 public key not configured in this build; OTA disabled".into());
+    }
     let api_url = format!("https://api.github.com/repos/{FORK_REPO}/releases?per_page=15");
     let raw = fetch_small_ua(&api_url)?;
     let releases: Vec<Value> = serde_json::from_slice(&raw).map_err(|e| format!("releases JSON: {e}"))?;
@@ -342,31 +454,28 @@ fn fetch_fork_manifest() -> Result<(Manifest, Vec<String>), String> {
     if !manifest_url.starts_with(&expected_prefix) {
         return Err("refusing manifest from unexpected URL".into());
     }
+    let sig_url = find_asset("fork-manifest.json.sig").ok_or("fork-manifest.json.sig missing in release; refusing unverified OTA")?;
+    if !sig_url.starts_with(&expected_prefix) {
+        return Err("refusing signature from unexpected URL".into());
+    }
+    let sums_url = find_asset("SHA256SUMS").ok_or("SHA256SUMS missing in release; refusing unverified OTA")?;
+    if !sums_url.starts_with(&expected_prefix) {
+        return Err("refusing SHA256SUMS from unexpected URL".into());
+    }
+
     let body = fetch_small(&manifest_url)?;
-
-    if let Some(pub_hex) = FORK_PUBLIC_KEY_HEX {
-        let sig_url = find_asset("fork-manifest.json.sig").ok_or("fork-manifest.json.sig missing in signed release")?;
-        if !sig_url.starts_with(&expected_prefix) {
-            return Err("refusing signature from unexpected URL".into());
-        }
-        let sig = fetch_small(&sig_url)?;
-        verify_with_key(&body, &sig, pub_hex)?;
-    }
-
-    let mut m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("fork-manifest.json: {e}"))?;
-    m.tag = tag.clone();
-    let files = m.channels.get(CHANNEL).ok_or_else(|| format!("no files for channel {CHANNEL}"))?;
-    for f in files {
-        if !f.url.starts_with(&expected_prefix) {
-            return Err(format!("refusing file URL outside {FORK_REPO}: {}", f.url));
-        }
-    }
-    if let Some(sums_url) = find_asset("SHA256SUMS") {
-        if sums_url.starts_with(&expected_prefix) {
-            let sums_bytes = fetch_small(&sums_url)?;
-            verify_sha256sums(&String::from_utf8_lossy(&sums_bytes), files)?;
-        }
-    }
+    let sig = fetch_small(&sig_url)?;
+    let sums_bytes = fetch_small(&sums_url)?;
+    let sums_text = String::from_utf8(sums_bytes).map_err(|_| "SHA256SUMS is not valid UTF-8".to_string())?;
+    let m = validate_and_decode_fork_manifest(
+        &body,
+        Some(&sig),
+        Some(&sums_text),
+        &tag,
+        &expected_prefix,
+        CHANNEL,
+        FORK_PUBLIC_KEY_HEX,
+    )?;
     let base = expected_prefix.trim_end_matches('/').to_string();
     Ok((m, vec![base]))
 }
@@ -414,25 +523,16 @@ fn verify(body: &[u8], sig_b64: &[u8]) -> Result<(), String> {
 }
 
 fn files_for(m: &Manifest) -> Result<Vec<FileEntry>, String> {
-    let files = m.channels.get(CHANNEL).cloned().ok_or_else(|| format!("no files for channel {CHANNEL}"))?;
-    let fork_prefix = format!("https://github.com/{FORK_REPO}/releases/download/");
-    for f in &files {
-        if target(&f.name).is_none() {
-            return Err(format!("unexpected file {}", f.name));
-        }
-        // Plain http only for a test build pointed at a local server.
-        let scheme_ok = f.url.starts_with("https://") || (http_allowed() && f.url.starts_with("http://"));
-        if !scheme_ok || f.sha256.len() != 64 {
-            return Err(format!("bad entry for {}", f.name));
-        }
-        if CHANNEL == "intl" && TEST_URL.is_none() && !f.url.starts_with(&fork_prefix) {
-            return Err(format!("refusing non-fork URL for {}", f.name));
-        }
-    }
-    if !files.iter().any(|f| f.name == "zte-agent") {
-        return Err("release has no agent".into());
-    }
-    Ok(files)
+    let required_prefix = if CHANNEL == "intl" && TEST_URL.is_none() {
+        Some(if m.tag.is_empty() {
+            format!("https://github.com/{FORK_REPO}/releases/download/")
+        } else {
+            format!("https://github.com/{FORK_REPO}/releases/download/{}/", m.tag)
+        })
+    } else {
+        None
+    };
+    validate_channel_files(m, CHANNEL, required_prefix.as_deref(), http_allowed())
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -626,7 +726,7 @@ fn download_from(f: &FileEntry, url: &str, limit: Duration, to: &Path, base: u64
         set_progress(base + n_total, total);
     }
     out.sync_all().map_err(|e| e.to_string())?;
-    if n_total != f.size || hex::encode(hasher.finalize()) != f.sha256 {
+    if n_total != f.size || hex::encode(hasher.finalize()) != f.sha256.to_ascii_lowercase() {
         return Err(format!("{url}: {} did not download correctly", f.name));
     }
     Ok(())
@@ -634,7 +734,8 @@ fn download_from(f: &FileEntry, url: &str, limit: Duration, to: &Path, base: u64
 
 fn run(m: &Manifest, from: &[String]) -> Result<(), String> {
     let files = files_for(m)?;
-    let all = sources();
+    // On `intl`, never fall back to upstream sources(); fetch only from the verified fork release assets.
+    let all = if CHANNEL == "intl" { Vec::new() } else { sources() };
     let staging = PathBuf::from(DIR).join("staging");
     let previous = PathBuf::from(DIR).join("previous");
     // Root-only: rollback.sh in here runs as root.
@@ -656,15 +757,6 @@ fn run(m: &Manifest, from: &[String]) -> Result<(), String> {
     // Keep what runs now, and a script that puts it back.
     let _ = std::fs::remove_dir_all(&previous);
     std::fs::create_dir_all(&previous).map_err(|e| e.to_string())?;
-    // Back up persistent configuration (language preference, screen settings) alongside previous binaries.
-    let lang_file = crate::i18n::state_path();
-    if lang_file.exists() {
-        let _ = std::fs::copy(&lang_file, previous.join("language.json"));
-    }
-    let screen_cfg = Path::new("/data/openu60/screen/settings.json");
-    if screen_cfg.exists() {
-        let _ = std::fs::copy(screen_cfg, previous.join("screen-settings.json"));
-    }
     let mut restore = String::from("#!/bin/sh\n# Puts back the router software that ran before the last update.\n");
     for f in &files {
         let dest = target(&f.name).unwrap();
@@ -672,6 +764,24 @@ fn run(m: &Manifest, from: &[String]) -> Result<(), String> {
             std::fs::copy(dest, previous.join(&f.name)).map_err(|e| format!("backup {}: {e}", f.name))?;
             restore.push_str(&format!("cp {p}/{n} {d}.restore && mv {d}.restore {d}\n", p = previous.display(), n = f.name, d = dest));
         }
+    }
+    // Back up persistent configuration (language preference, screen settings) alongside previous binaries
+    // and ensure rollback restores them only if somehow missing, preserving user changes.
+    let lang_file = crate::i18n::state_path();
+    if lang_file.exists() && std::fs::copy(&lang_file, previous.join("language.json")).is_ok() {
+        restore.push_str(&format!(
+            "[ -f \"{d}\" ] || cp \"{p}/language.json\" \"{d}\"\n",
+            p = previous.display(),
+            d = lang_file.display()
+        ));
+    }
+    let screen_cfg = Path::new("/data/openu60/screen/settings.json");
+    if screen_cfg.exists() && std::fs::copy(screen_cfg, previous.join("screen-settings.json")).is_ok() {
+        restore.push_str(&format!(
+            "[ -f \"{d}\" ] || cp \"{p}/screen-settings.json\" \"{d}\"\n",
+            p = previous.display(),
+            d = screen_cfg.display()
+        ));
     }
     restore.push_str(&restore_tail(m.build));
     std::fs::write(format!("{DIR}/rollback.sh"), restore).map_err(|e| e.to_string())?;
@@ -770,6 +880,7 @@ mod tests {
         Manifest {
             build,
             version: format!("0.0.{build}"),
+            channel: String::new(),
             upstream_version: String::new(),
             upstream_sha: String::new(),
             tag: String::new(),
@@ -777,6 +888,48 @@ mod tests {
             notes: Value::Null,
             channels: Default::default(),
         }
+    }
+
+    fn test_fork_fixture() -> (ring::signature::Ed25519KeyPair, String, String, Vec<u8>, String, String) {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        // Deterministic ephemeral test keypair — never used in production builds.
+        let keypair = Ed25519KeyPair::from_seed_unchecked(&[0x42u8; 32]).unwrap();
+        let pub_hex = hex::encode(keypair.public_key().as_ref());
+        let tag = "intl-v0.2.22-r1".to_string();
+        let prefix = format!("https://github.com/Pietr/openu60/releases/download/{tag}/");
+        let agent_sha = "a".repeat(64);
+        let screen_sha = "b".repeat(64);
+        let body = serde_json::to_vec(&json!({
+            "build": 1,
+            "version": "0.2.22-r1",
+            "upstream_version": "0.2.22",
+            "upstream_sha": "abcdef0",
+            "channel": "intl",
+            "date": "2026-12-11",
+            "notes": {"en-US": "Initial international release"},
+            "channels": {
+                "intl": [
+                    {
+                        "name": "zte-agent",
+                        "url": format!("{prefix}zte-agent-intl-b1"),
+                        "sha256": agent_sha,
+                        "size": 123456
+                    },
+                    {
+                        "name": "openu60-screen",
+                        "url": format!("{prefix}openu60-screen-b1"),
+                        "sha256": screen_sha,
+                        "size": 654321
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.sign(&body).as_ref());
+        let sums = format!(
+            "{agent_sha}  zte-agent-intl-b1\n{screen_sha}  openu60-screen-b1\n"
+        );
+        (keypair, pub_hex, prefix, body, sig_b64, sums)
     }
 
     #[test]
@@ -842,6 +995,77 @@ mod tests {
         assert!(verify(b"{}", b"not base64!").is_err());
         let zero_sig = base64::engine::general_purpose::STANDARD.encode([0u8; 64]);
         assert!(verify(b"{}", zero_sig.as_bytes()).is_err());
+        assert!(verify_with_key(b"{}", b"", &"00".repeat(32)).is_err());
+        assert!(verify_with_key(b"{}", zero_sig.as_bytes(), "abcd").is_err());
+    }
+
+    #[test]
+    fn intl_manifest_valid_signature_and_checksums_pass() {
+        let (_kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
+        let m = validate_and_decode_fork_manifest(
+            &body,
+            Some(sig_b64.as_bytes()),
+            Some(&sums),
+            "intl-v0.2.22-r1",
+            &prefix,
+            "intl",
+            Some(&pub_hex),
+        )
+        .expect("valid signed manifest must succeed");
+        assert_eq!(m.build, 1);
+        assert_eq!(m.version, "0.2.22-r1");
+        assert_eq!(m.channel, "intl");
+        assert_eq!(m.tag, "intl-v0.2.22-r1");
+    }
+
+    #[test]
+    fn intl_manifest_fails_closed_when_key_or_signature_missing_or_wrong() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let (_kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
+
+        // Missing or malformed compile-time public key MUST refuse OTA.
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", None).is_err());
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some("")).is_err());
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some("deadbeef")).is_err());
+
+        // Missing or empty .sig MUST refuse OTA.
+        assert!(validate_and_decode_fork_manifest(&body, None, Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        assert!(validate_and_decode_fork_manifest(&body, Some(b"   "), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+
+        // Wrong signing key or corrupted signature MUST refuse OTA.
+        let other = Ed25519KeyPair::from_seed_unchecked(&[0x99u8; 32]).unwrap();
+        let wrong_sig = base64::engine::general_purpose::STANDARD.encode(other.sign(&body).as_ref());
+        assert!(validate_and_decode_fork_manifest(&body, Some(wrong_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        let other_pub = hex::encode(other.public_key().as_ref());
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&other_pub)).is_err());
+    }
+
+    #[test]
+    fn intl_manifest_rejects_tampered_bytes_checksum_or_metadata_mismatch() {
+        use ring::signature::KeyPair;
+        let (kp, pub_hex, prefix, mut body, sig_b64, sums) = test_fork_fixture();
+
+        // 1) Any modification to manifest bytes invalidates the signature.
+        let orig = String::from_utf8(body.clone()).unwrap();
+        let tampered = orig.replacen("123456", "123457", 1).into_bytes();
+        assert!(validate_and_decode_fork_manifest(&tampered, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+
+        // 2) Missing or incomplete SHA256SUMS fails closed even with a valid signature.
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), None, "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        let partial_sums = format!("{}  zte-agent-intl-b1\n", "a".repeat(64));
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&partial_sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        let mismatched_sums = sums.replace(&"b".repeat(64), &"c".repeat(64));
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&mismatched_sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+
+        // 3) Tag/version mismatch fails closed (prevents downgrade replay across release tags).
+        assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.23-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+
+        // 4) Non-fork or upstream URL fails closed even if signed.
+        body = orig
+            .replace("https://github.com/Pietr/openu60/releases/download/intl-v0.2.22-r1/", "https://github.com/Yakultt-t/openu60/releases/download/router-update/")
+            .into_bytes();
+        let re_sig = base64::engine::general_purpose::STANDARD.encode(kp.sign(&body).as_ref());
+        assert!(validate_and_decode_fork_manifest(&body, Some(re_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&hex::encode(kp.public_key().as_ref()))).is_err());
     }
 
     #[test]

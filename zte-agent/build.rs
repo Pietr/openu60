@@ -37,4 +37,20 @@ fn main() {
     }
     // 前端重新构建后触发重编译（include_str! 也会跟踪，双保险）
     println!("cargo:rerun-if-changed={}", index.display());
+    println!("cargo:rerun-if-env-changed=OPENU60_CHANNEL");
+    println!("cargo:rerun-if-env-changed=OPENU60_FORK_PUBLIC_KEY");
+    println!("cargo:rerun-if-env-changed=OPENU60_FORK_REPO");
+    println!("cargo:rerun-if-env-changed=OPENU60_VERSION");
+    println!("cargo:rerun-if-env-changed=OPENU60_BUILD");
+
+    // Fail-closed compile check for production OpenU60 International OTA builds:
+    // an `intl` release binary MUST embed a valid 32-byte (64-hex-char) Ed25519 public key.
+    if std::env::var("OPENU60_CHANNEL").as_deref() == Ok("intl") {
+        let key = std::env::var("OPENU60_FORK_PUBLIC_KEY").unwrap_or_default();
+        let trimmed = key.trim();
+        assert!(
+            trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()),
+            "OPENU60_CHANNEL=intl requires a valid 64-hex-char OPENU60_FORK_PUBLIC_KEY"
+        );
+    }
 }

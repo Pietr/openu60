@@ -31,11 +31,6 @@ on:
         required: false
         default: 'OpenU60 International 多语言版本（EN / PL / ZH）。'
         type: string
-      prerelease:
-        description: 'Mark GitHub Release as pre-release'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -48,19 +43,55 @@ jobs:
       fork_version: ${{ steps.meta.outputs.fork_version }}
       tag_name: ${{ steps.meta.outputs.tag_name }}
       upstream_sha: ${{ steps.meta.outputs.upstream_sha }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
       build_date: ${{ steps.meta.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
-      - name: Validate version & check tag uniqueness
+      - name: Preflight — validate signing keys, version, tag & monotonic build
         id: meta
+        env:
+          UV: ${{ inputs.upstream_version }}
+          REV: ${{ inputs.revision }}
+          BN: ${{ inputs.build_number }}
+          SIGNING_KEY: ${{ secrets.OPENU60_SIGNING_KEY }}
+          FORK_PUBLIC_KEY: ${{ vars.OPENU60_FORK_PUBLIC_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          UV="${{ inputs.upstream_version }}"
-          REV="${{ inputs.revision }}"
-          BN="${{ inputs.build_number }}"
+          if [ -z "${FORK_PUBLIC_KEY:-}" ] || ! echo "$FORK_PUBLIC_KEY" | grep -qE '^[0-9a-fA-F]{64}$'; then
+            echo "ERROR: Repository variable OPENU60_FORK_PUBLIC_KEY must be set to a 64-char hex Ed25519 public key." >&2
+            exit 1
+          fi
+          if [ -z "${SIGNING_KEY:-}" ]; then
+            echo "ERROR: Repository secret OPENU60_SIGNING_KEY is missing. Fail-closed release signing aborted." >&2
+            exit 1
+          fi
+
+          KEY_PEM=$(mktemp)
+          PUB_DER=$(mktemp)
+          trap 'rm -f "$KEY_PEM" "$PUB_DER"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$KEY_PEM"
+          if ! openssl pkey -in "$KEY_PEM" -pubout -outform DER -out "$PUB_DER" 2>/dev/null; then
+            echo "ERROR: OPENU60_SIGNING_KEY is not a valid Ed25519 private key PEM." >&2
+            exit 1
+          fi
+          DERIVED_PUB=$(python3 - "$PUB_DER" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          if len(data) != 44 or data[:12] != bytes.fromhex("302a300506032b6570032100"):
+              sys.stderr.write("ERROR: OPENU60_SIGNING_KEY is not an Ed25519 key (unexpected SPKI DER header).\n")
+              sys.exit(1)
+          print(data[12:].hex())
+          PY
+          )
+          if [ "${DERIVED_PUB,,}" != "${FORK_PUBLIC_KEY,,}" ]; then
+            echo "ERROR: Public key derived from OPENU60_SIGNING_KEY does not match vars.OPENU60_FORK_PUBLIC_KEY!" >&2
+            exit 1
+          fi
+
           if ! echo "$UV" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "ERROR: upstream_version must match X.Y.Z (got '$UV')" >&2
             exit 1
@@ -75,15 +106,64 @@ jobs:
           fi
           FORK_VER="${UV}-r${REV}"
           TAG="intl-v${FORK_VER}"
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "ERROR: Tag $TAG already exists!" >&2
+          if git rev-parse "$TAG" >/dev/null 2>&1 || [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "ERROR: Git tag $TAG already exists!" >&2
             exit 1
           fi
-          UPSTREAM_SHA=$(git rev-parse --short sync/upstream-main 2>/dev/null || git rev-parse --short HEAD)
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release $TAG already exists!" >&2
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          repo = os.environ["GH_REPO"]
+          token = os.environ["GH_TOKEN"]
+          bn = int(os.environ["BN"])
+          uv = tuple(int(x) for x in os.environ["UV"].split("."))
+          rev = int(os.environ["REV"])
+          cand_ver = (*uv, rev)
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=30",
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "OpenU60-Release"},
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              releases = json.loads(resp.read().decode("utf-8"))
+
+          max_build = 0
+          max_ver = None
+          for rel in releases:
+              if rel.get("draft") or rel.get("prerelease"):
+                  continue
+              tag = rel.get("tag_name", "")
+              m = re.match(r"^(?:intl|pl)-v(\d+)\.(\d+)\.(\d+)-r(\d+)$", tag)
+              if not m:
+                  continue
+              rver = tuple(int(g) for g in m.groups())
+              if max_ver is None or rver > max_ver:
+                  max_ver = rver
+              for a in rel.get("assets", []):
+                  if a.get("name") == "fork-manifest.json":
+                      mreq = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "OpenU60-Release"})
+                      with urllib.request.urlopen(mreq, timeout=20) as mresp:
+                          man = json.loads(mresp.read().decode("utf-8"))
+                      max_build = max(max_build, int(man.get("build", 0)))
+          if bn <= max_build:
+              raise SystemExit(f"ERROR: build_number ({bn}) must be strictly greater than previous max build ({max_build})")
+          if max_ver is not None and cand_ver <= max_ver:
+              raise SystemExit(f"ERROR: version {cand_ver} must be strictly newer than latest release {max_ver}")
+          print(f"Preflight OK: {cand_ver} build {bn} (previous max build={max_build}, ver={max_ver})")
+          PY
+
+          SOURCE_SHA=$(git rev-parse HEAD)
+          UPSTREAM_SHA=$(git rev-parse --short origin/sync/upstream-main 2>/dev/null || git rev-parse --short sync/upstream-main 2>/dev/null || git rev-parse --short HEAD)
           BUILD_DATE=$(date -u +"%Y-%m-%d")
           echo "fork_version=$FORK_VER" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
 
       - name: Validate i18n bundles
@@ -181,7 +261,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.verify-and-build-linux-win.outputs.source_sha }}
 
       - name: Download staged payload
         uses: actions/download-artifact@v4
@@ -212,13 +292,13 @@ jobs:
           path: dist-release/macos/*.zip
 
   publish:
-    name: Generate Checksums & Publish GitHub Release
+    name: Generate Checksums, Sign Manifest & Publish Release
     runs-on: ubuntu-latest
     needs: [verify-and-build-linux-win, build-macos]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.verify-and-build-linux-win.outputs.source_sha }}
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -232,10 +312,12 @@ jobs:
           name: release-macos
           path: dist-release/installer
 
-      - name: Generate fork-manifest.json, SHA256SUMS, and optional signature
+      - name: Generate fork-manifest.json, verify assets, sign & generate SHA256SUMS
         env:
           FORK_VER: ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
           TAG: ${{ needs.verify-and-build-linux-win.outputs.tag_name }}
+          UPSTREAM_VER: ${{ inputs.upstream_version }}
+          UPSTREAM_SHA: ${{ needs.verify-and-build-linux-win.outputs.upstream_sha }}
           BUILD_NUM: ${{ inputs.build_number }}
           BUILD_DATE: ${{ needs.verify-and-build-linux-win.outputs.build_date }}
           GH_REPO: ${{ github.repository }}
@@ -243,21 +325,42 @@ jobs:
           NOTES_PL: ${{ inputs.notes_pl }}
           NOTES_ZH: ${{ inputs.notes_zh }}
           SIGNING_KEY: ${{ secrets.OPENU60_SIGNING_KEY }}
+          FORK_PUBLIC_KEY: ${{ vars.OPENU60_FORK_PUBLIC_KEY }}
         run: |
+          if [ -z "${SIGNING_KEY:-}" ] || [ -z "${FORK_PUBLIC_KEY:-}" ]; then
+            echo "ERROR: Both secrets.OPENU60_SIGNING_KEY and vars.OPENU60_FORK_PUBLIC_KEY are mandatory." >&2
+            exit 1
+          fi
+
           mkdir -p dist-publish
           cp dist-release/router/* dist-publish/
           cp dist-release/installer/* dist-publish/
 
           python3 - <<'PY'
-          import hashlib, json, os
+          import glob, hashlib, json, os
           pub = "dist-publish"
           tag = os.environ["TAG"]
           repo = os.environ["GH_REPO"]
           b = os.environ["BUILD_NUM"]
           base = f"https://github.com/{repo}/releases/download/{tag}"
 
+          required_installers = [
+              "OpenU60-Installer-Windows.exe",
+              "OpenU60-Installer-Linux-x64",
+          ]
+          for inst in required_installers:
+              if not os.path.isfile(os.path.join(pub, inst)):
+                  raise SystemExit(f"ERROR: Missing required installer asset: {inst}")
+          mac_zips = glob.glob(os.path.join(pub, "OpenU60-Installer-macOS-*.zip"))
+          if not mac_zips:
+              raise SystemExit("ERROR: Missing required macOS installer .zip asset")
+          if not os.path.isfile(os.path.join(pub, "openu60-netinstall.sh")):
+              raise SystemExit("ERROR: Missing openu60-netinstall.sh asset")
+
           def entry(name, fname):
               p = os.path.join(pub, fname)
+              if not os.path.isfile(p):
+                  raise SystemExit(f"ERROR: Missing router OTA asset: {fname}")
               data = open(p, "rb").read()
               return {
                   "name": name,
@@ -276,8 +379,8 @@ jobs:
           manifest = {
               "build": int(b),
               "version": os.environ["FORK_VER"],
-              "upstream_version": "${{ inputs.upstream_version }}",
-              "upstream_sha": "${{ needs.verify-and-build-linux-win.outputs.upstream_sha }}",
+              "upstream_version": os.environ["UPSTREAM_VER"],
+              "upstream_sha": os.environ["UPSTREAM_SHA"],
               "channel": "intl",
               "date": os.environ["BUILD_DATE"],
               "notes": {
@@ -294,14 +397,33 @@ jobs:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
           PY
 
-          if [ -n "${SIGNING_KEY:-}" ]; then
-            printf '%s\n' "$SIGNING_KEY" > /tmp/signing_key.pem
-            openssl pkeyutl -sign -inkey /tmp/signing_key.pem -rawin -in dist-publish/fork-manifest.json -out /tmp/manifest.sig.bin
-            base64 < /tmp/manifest.sig.bin | tr -d '\n' > dist-publish/fork-manifest.json.sig
-            rm -f /tmp/signing_key.pem /tmp/manifest.sig.bin
-          fi
+          KEY_PEM=$(mktemp)
+          SIG_BIN=$(mktemp)
+          PUB_DER=$(mktemp)
+          PUB_PEM=$(mktemp)
+          VERIFY_SIG=$(mktemp)
+          trap 'rm -f "$KEY_PEM" "$SIG_BIN" "$PUB_DER" "$PUB_PEM" "$VERIFY_SIG"' EXIT
+
+          printf '%s\n' "$SIGNING_KEY" > "$KEY_PEM"
+          openssl pkeyutl -sign -inkey "$KEY_PEM" -rawin -in dist-publish/fork-manifest.json -out "$SIG_BIN"
+          base64 < "$SIG_BIN" | tr -d '\n' > dist-publish/fork-manifest.json.sig
+
+          python3 - "$FORK_PUBLIC_KEY" "$PUB_DER" dist-publish/fork-manifest.json.sig "$VERIFY_SIG" <<'PY'
+          import base64, sys
+          pub_hex, pub_der, sig_b64_path, sig_bin_out = sys.argv[1:5]
+          pub_raw = bytes.fromhex(pub_hex.strip())
+          assert len(pub_raw) == 32
+          open(pub_der, "wb").write(bytes.fromhex("302a300506032b6570032100") + pub_raw)
+          sig_raw = base64.b64decode(open(sig_b64_path, "rb").read().strip(), validate=True)
+          assert len(sig_raw) == 64
+          open(sig_bin_out, "wb").write(sig_raw)
+          PY
+
+          openssl pkey -pubin -inform DER -in "$PUB_DER" -out "$PUB_PEM"
+          openssl pkeyutl -verify -pubin -inkey "$PUB_PEM" -rawin -in dist-publish/fork-manifest.json -sigfile "$VERIFY_SIG"
 
           (cd dist-publish && sha256sum * > SHA256SUMS)
+          (cd dist-publish && sha256sum -c SHA256SUMS)
 
       - name: Compose release notes
         env:
@@ -356,7 +478,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.verify-and-build-linux-win.outputs.tag_name }}
+          target_commitish: ${{ needs.verify-and-build-linux-win.outputs.source_sha }}
           name: OpenU60 International ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
           body_path: /tmp/release_notes.md
-          prerelease: ${{ inputs.prerelease }}
+          draft: false
+          prerelease: false
           files: dist-publish/*
