@@ -876,6 +876,13 @@ impl SmsForwarder {
     /// Runs on the event-loop thread only. Mark-read and delete-after-forward are not applied
     /// to a message that goes out late.
     fn flush_pending(&self) {
+        if !self.has_pending() {
+            return;
+        }
+        self.flush_pending_with_connectivity(self.internet_up());
+    }
+
+    fn flush_pending_with_connectivity(&self, internet: bool) {
         let waiting: Vec<ForwardLogEntry> =
             self.state.lock().unwrap().log.iter().filter(|e| e.pending && !e.success).cloned().collect();
         if waiting.is_empty() {
@@ -883,7 +890,6 @@ impl SmsForwarder {
         }
         let config = self.config.lock().unwrap().clone();
         let has_service = self.has_service.load(Ordering::Relaxed);
-        let internet = self.internet_up();
         let agent = http_agent();
         let mut changed = false;
         let mut sent = false;
@@ -1761,13 +1767,13 @@ mod tests {
 
         // Offline: nothing is sent, nothing changes.
         fwd.wan_connected.store(false, Ordering::Relaxed);
-        fwd.flush_pending();
+        fwd.flush_pending_with_connectivity(false);
         assert!(entry(0).pending && entry(0).retries == 0);
         assert!(seen_rx.try_recv().is_err(), "no request while offline");
 
         // Online, the server answers 500: still waiting, with a backoff.
         fwd.wan_connected.store(true, Ordering::Relaxed);
-        fwd.flush_pending();
+        fwd.flush_pending_with_connectivity(true);
         let e = entry(0);
         assert!(e.pending && !e.success && e.retries == 1 && e.next_try > now_ts(), "{:?}", e.error);
         assert!(e.error.as_deref().unwrap().contains("will try again"));
@@ -1775,13 +1781,13 @@ mod tests {
         assert!(first.contains("code 1234"), "the message text is in the request");
 
         // Not due yet: no second request.
-        fwd.flush_pending();
+        fwd.flush_pending_with_connectivity(true);
         assert_eq!(entry(0).retries, 1);
         assert!(seen_rx.try_recv().is_err());
 
         // Due, the server answers 200: sent.
         fwd.state.lock().unwrap().log[0].next_try = 0;
-        fwd.flush_pending();
+        fwd.flush_pending_with_connectivity(true);
         let e = entry(0);
         assert!(e.success && !e.pending && e.error.is_none());
         seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1789,7 +1795,7 @@ mod tests {
 
         // Another one, the server answers 401: dropped, not retried for ever.
         fwd.state.lock().unwrap().log.push(waiting_entry(now_ts() - 50, 0));
-        fwd.flush_pending();
+        fwd.flush_pending_with_connectivity(true);
         let e = entry(1);
         assert!(!e.pending && !e.success && e.error.as_deref().unwrap().contains("401"), "{:?}", e.error);
         assert!(!fwd.has_pending());
