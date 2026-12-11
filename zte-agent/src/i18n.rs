@@ -26,6 +26,12 @@ pub enum Lang {
     ZhCn,
 }
 
+impl Default for Lang {
+    fn default() -> Self {
+        Lang::EnUs
+    }
+}
+
 impl Lang {
     pub fn code(self) -> &'static str {
         match self {
@@ -81,15 +87,30 @@ pub fn state_path() -> PathBuf {
 
 pub fn read_state_from(path: &Path) -> LanguageState {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return LanguageState { language: Lang::EnUs, configured: false };
+        return LanguageState {
+            language: Lang::EnUs,
+            configured: false,
+        };
     };
     let Ok(parsed) = serde_json::from_str::<LanguageFile>(&text) else {
-        return LanguageState { language: Lang::EnUs, configured: false };
+        return LanguageState {
+            language: Lang::EnUs,
+            configured: false,
+        };
     };
     match Lang::parse_strict(&parsed.language) {
-        Some(lang) if parsed.confirmed => LanguageState { language: lang, configured: true },
-        Some(lang) => LanguageState { language: lang, configured: false },
-        None => LanguageState { language: Lang::EnUs, configured: false },
+        Some(lang) if parsed.confirmed => LanguageState {
+            language: lang,
+            configured: true,
+        },
+        Some(lang) => LanguageState {
+            language: lang,
+            configured: false,
+        },
+        None => LanguageState {
+            language: Lang::EnUs,
+            configured: false,
+        },
     }
 }
 
@@ -112,23 +133,30 @@ pub fn write_state_to(path: &Path, lang: Lang) -> Result<LanguageState, String> 
         opts.mode(0o644);
     }
     let mut f = opts.open(&tmp).map_err(|e| format!("open temp: {e}"))?;
-    f.write_all(payload.as_bytes()).map_err(|e| format!("write temp: {e}"))?;
+    f.write_all(payload.as_bytes())
+        .map_err(|e| format!("write temp: {e}"))?;
     f.sync_all().map_err(|e| format!("sync temp: {e}"))?;
     drop(f);
     std::fs::rename(&tmp, path).map_err(|e| format!("rename: {e}"))?;
-    Ok(LanguageState { language: lang, configured: true })
+    Ok(LanguageState {
+        language: lang,
+        configured: true,
+    })
 }
 
 pub fn current() -> Lang {
     read_state_from(&state_path()).language
 }
 
-static EN_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/agent/en-US.json")).expect("en-US.json"));
-static PL_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/agent/pl-PL.json")).expect("pl-PL.json"));
-static ZH_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/agent/zh-CN.json")).expect("zh-CN.json"));
+static EN_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/agent/en-US.json")).expect("en-US.json")
+});
+static PL_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/agent/pl-PL.json")).expect("pl-PL.json")
+});
+static ZH_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/agent/zh-CN.json")).expect("zh-CN.json")
+});
 
 fn map_for(lang: Lang) -> &'static HashMap<String, String> {
     match lang {
@@ -179,7 +207,10 @@ pub fn put(body: &[u8]) -> (u16, Value) {
         Err(_) => return (400, json!({"ok": false, "error": "invalid JSON"})),
     };
     let Some(raw) = parsed["language"].as_str() else {
-        return (400, json!({"ok": false, "error": "missing 'language' field"}));
+        return (
+            400,
+            json!({"ok": false, "error": "missing 'language' field"}),
+        );
     };
     let Some(lang) = Lang::parse_strict(raw) else {
         return (400, json!({"ok": false, "error": "unsupported language"}));
@@ -206,6 +237,12 @@ mod tests {
 
     fn temp_file(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("openu60-i18n-{name}-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn default_lang_is_english() {
+        assert_eq!(Lang::default(), Lang::EnUs);
+        assert_eq!(Lang::default().code(), "en-US");
     }
 
     #[test]
@@ -240,16 +277,43 @@ mod tests {
             assert!(!tr(Lang::PlPl, key).is_empty(), "missing pl-PL key {key}");
             assert!(!tr(Lang::ZhCn, key).is_empty(), "missing zh-CN key {key}");
         }
-        assert!(tr(Lang::PlPl, "alert.charged.title").contains('ł') || tr(Lang::PlPl, "alert.charged.title").contains('Ł'));
-        assert!(tr(Lang::PlPl, "alert.temp.hot.body").contains('ś') || tr(Lang::PlPl, "alert.battery.body").contains('ą'));
+        assert!(
+            tr(Lang::PlPl, "alert.charged.title").contains('ł')
+                || tr(Lang::PlPl, "alert.charged.title").contains('Ł')
+        );
+        assert!(
+            tr(Lang::PlPl, "alert.temp.hot.body").contains('ś')
+                || tr(Lang::PlPl, "alert.battery.body").contains('ą')
+        );
     }
 
     #[test]
     fn fallback_to_english_when_key_missing_in_other_map() {
         // Every known key exists in all maps; verify missing key returns empty rather than panicking,
         // and interpolation replaces placeholders cleanly.
-        assert_eq!(tr_args(Lang::PlPl, "alert.missed.body", &[("number", "+48123456789")]), "Nieodebrane połączenie od +48123456789");
-        assert_eq!(tr_args(Lang::EnUs, "alert.missed.body", &[("number", "+48123456789")]), "Missed call from +48123456789");
-        assert_eq!(tr_args(Lang::ZhCn, "alert.missed.body", &[("number", "+48123456789")]), "+48123456789 给你打过电话");
+        assert_eq!(
+            tr_args(
+                Lang::PlPl,
+                "alert.missed.body",
+                &[("number", "+48123456789")]
+            ),
+            "Nieodebrane połączenie od +48123456789"
+        );
+        assert_eq!(
+            tr_args(
+                Lang::EnUs,
+                "alert.missed.body",
+                &[("number", "+48123456789")]
+            ),
+            "Missed call from +48123456789"
+        );
+        assert_eq!(
+            tr_args(
+                Lang::ZhCn,
+                "alert.missed.body",
+                &[("number", "+48123456789")]
+            ),
+            "+48123456789 给你打过电话"
+        );
     }
 }

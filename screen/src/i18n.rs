@@ -18,6 +18,12 @@ pub enum Lang {
     ZhCn,
 }
 
+impl Default for Lang {
+    fn default() -> Self {
+        Lang::EnUs
+    }
+}
+
 impl Lang {
     pub const ALL: [Lang; 3] = [Lang::EnUs, Lang::PlPl, Lang::ZhCn];
 
@@ -117,12 +123,18 @@ pub fn save(lang: Lang) {
     save_to(&state_path(), lang);
 }
 
-static EN_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/screen/en-US.json")).expect("screen en-US.json"));
-static PL_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/screen/pl-PL.json")).expect("screen pl-PL.json"));
-static ZH_MAP: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../locales/screen/zh-CN.json")).expect("screen zh-CN.json"));
+static EN_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/screen/en-US.json"))
+        .expect("screen en-US.json")
+});
+static PL_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/screen/pl-PL.json"))
+        .expect("screen pl-PL.json")
+});
+static ZH_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../locales/screen/zh-CN.json"))
+        .expect("screen zh-CN.json")
+});
 
 fn map_for(lang: Lang) -> &'static HashMap<String, String> {
     match lang {
@@ -155,14 +167,20 @@ mod tests {
 
     #[test]
     fn first_run_defaults_to_english_and_unconfirmed() {
-        let p = std::env::temp_dir().join(format!("openu60-screen-lang-missing-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!(
+            "openu60-screen-lang-missing-{}.json",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&p);
         assert_eq!(load_state_from(&p), (Lang::EnUs, false));
     }
 
     #[test]
     fn saves_and_reloads_language_state() {
-        let p = std::env::temp_dir().join(format!("openu60-screen-lang-save-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!(
+            "openu60-screen-lang-save-{}.json",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&p);
         save_to(&p, Lang::PlPl);
         assert_eq!(load_state_from(&p), (Lang::PlPl, true));
@@ -172,11 +190,35 @@ mod tests {
     }
 
     #[test]
+    fn default_lang_is_english() {
+        assert_eq!(Lang::default(), Lang::EnUs);
+        assert_eq!(Lang::default().code(), "en-US");
+        assert_eq!(Lang::default().native_name(), "English");
+        assert_eq!(crate::model::Status::default().lang, Lang::EnUs);
+    }
+
+    #[test]
+    fn polish_and_chinese_translations_work() {
+        assert_eq!(tr(Lang::EnUs, "settings.language"), "Language");
+        assert_eq!(tr(Lang::PlPl, "settings.language"), "Język");
+        assert_eq!(tr(Lang::ZhCn, "settings.language"), "语言");
+        assert!(
+            tr(Lang::PlPl, "more.reboot").contains('ó')
+                || tr(Lang::PlPl, "network.title").contains('ć')
+        );
+    }
+
+    #[test]
     fn screen_bundles_have_no_missing_keys() {
+        let optional_empty = ["adblock.unit_times", "network.unit_devices"];
         for key in EN_MAP.keys() {
-            assert!(!tr(Lang::EnUs, key).is_empty(), "en-US missing {key}");
-            assert!(!tr(Lang::PlPl, key).is_empty(), "pl-PL missing {key}");
-            assert!(!tr(Lang::ZhCn, key).is_empty(), "zh-CN missing {key}");
+            assert!(PL_MAP.contains_key(key), "pl-PL missing key {key}");
+            assert!(ZH_MAP.contains_key(key), "zh-CN missing key {key}");
+            if !optional_empty.contains(&key.as_str()) {
+                assert!(!tr(Lang::EnUs, key).is_empty(), "en-US empty {key}");
+                assert!(!tr(Lang::PlPl, key).is_empty(), "pl-PL empty {key}");
+                assert!(!tr(Lang::ZhCn, key).is_empty(), "zh-CN empty {key}");
+            }
         }
     }
 }

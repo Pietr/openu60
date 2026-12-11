@@ -16,6 +16,12 @@ pub enum Lang {
     ZhCn,
 }
 
+impl Default for Lang {
+    fn default() -> Self {
+        Lang::EnUs
+    }
+}
+
 impl Lang {
     pub fn code(self) -> &'static str {
         match self {
@@ -111,7 +117,11 @@ pub fn prompt_first_run() {
     println!("{}", t("lang.optZh"));
     loop {
         let a = ui::prompt(&t("lang.firstRunPrompt"));
-        let chosen = if a.is_empty() { Some(Lang::EnUs) } else { Lang::parse(&a) };
+        let chosen = if a.is_empty() {
+            Some(Lang::EnUs)
+        } else {
+            Lang::parse(&a)
+        };
         if let Some(lang) = chosen {
             set_lang(lang);
             let _ = save_to_path(&adb::data_dir().join("language.txt"), lang);
@@ -128,7 +138,11 @@ pub fn choose_in_menu() {
     println!("{}", t("lang.optPl"));
     println!("{}", t("lang.optZh"));
     let a = ui::prompt(&t("lang.menuPrompt"));
-    let chosen = if a.is_empty() { Some(Lang::EnUs) } else { Lang::parse(&a) };
+    let chosen = if a.is_empty() {
+        Some(Lang::EnUs)
+    } else {
+        Lang::parse(&a)
+    };
     if let Some(lang) = chosen {
         set_lang(lang);
         let _ = save_to_path(&adb::data_dir().join("language.txt"), lang);
@@ -172,7 +186,12 @@ mod tests {
 
     #[test]
     fn default_is_english_and_switching_works() {
-        assert_eq!(lookup(Lang::EnUs, "menu.4"), "  4. Install / Update OpenU60");
+        assert_eq!(Lang::default(), Lang::EnUs);
+        assert_eq!(Lang::default().code(), "en-US");
+        assert_eq!(
+            lookup(Lang::EnUs, "menu.4"),
+            "  4. Install / Update OpenU60"
+        );
         assert!(lookup(Lang::PlPl, "menu.4").contains("Zainstaluj"));
         assert!(lookup(Lang::ZhCn, "menu.4").contains("安装"));
     }
@@ -180,7 +199,10 @@ mod tests {
     #[test]
     fn polish_and_chinese_scripts_preserved() {
         let pl = lookup(Lang::PlPl, "menu.3");
-        assert!(pl.contains('ł') && pl.contains('ę') && pl.contains('ć'), "{pl}");
+        assert!(
+            pl.contains('ł') && pl.contains('ę') && pl.contains('ć'),
+            "{pl}"
+        );
         let zh = lookup(Lang::ZhCn, "lang.name");
         assert_eq!(zh, "简体中文");
     }
