@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { usePoll } from '../lib/hooks'
+import { useI18n } from '../i18n'
 import {
   Badge,
   Button,
@@ -61,13 +62,13 @@ interface StkMenuState {
   reason?: string
 }
 
-const PHASE_META: Record<Phase, { label: string; badge: 'slate' | 'brand' | 'green' | 'yellow'; circle: string }> = {
-  idle: { label: '空闲', badge: 'slate', circle: 'bg-slate-100 text-slate-400 dark:bg-white/5' },
-  dialing: { label: '拨出中…', badge: 'brand', circle: 'bg-brand-500/15 text-brand-500' },
-  alerting: { label: '对方振铃中…', badge: 'brand', circle: 'bg-brand-500/15 text-brand-500' },
-  incoming: { label: '来电响铃', badge: 'yellow', circle: 'bg-amber-500/15 text-amber-500' },
-  active: { label: '通话中', badge: 'green', circle: 'bg-emerald-500/15 text-emerald-500' },
-  held: { label: '通话保持', badge: 'yellow', circle: 'bg-amber-500/15 text-amber-500' },
+const PHASE_STYLE: Record<Phase, { key: string; badge: 'slate' | 'brand' | 'green' | 'yellow'; circle: string }> = {
+  idle: { key: 'call.phase.idle', badge: 'slate', circle: 'bg-slate-100 text-slate-400 dark:bg-white/5' },
+  dialing: { key: 'call.phase.dialing', badge: 'brand', circle: 'bg-brand-500/15 text-brand-500' },
+  alerting: { key: 'call.phase.alerting', badge: 'brand', circle: 'bg-brand-500/15 text-brand-500' },
+  incoming: { key: 'call.phase.incoming', badge: 'yellow', circle: 'bg-amber-500/15 text-amber-500' },
+  active: { key: 'call.phase.active', badge: 'green', circle: 'bg-emerald-500/15 text-emerald-500' },
+  held: { key: 'call.phase.held', badge: 'yellow', circle: 'bg-amber-500/15 text-amber-500' },
 }
 
 const DIAL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#']
@@ -83,6 +84,7 @@ function fmtDur(sec: number): string {
 /* ================= 页面 ================= */
 
 export default function Call() {
+  const { t } = useI18n()
   /* ---- 通话状态（2s 轮询 AT+CLCC） ---- */
   const [calls, setCalls] = useState<CallEntry[]>([])
   usePoll(async () => {
@@ -113,7 +115,8 @@ export default function Call() {
               : 'idle'
 
   const inCall = phase === 'active' || phase === 'held'
-  const meta = PHASE_META[phase]
+  const meta = PHASE_STYLE[phase]
+  const phaseLabel = t(meta.key)
 
   /* ---- 通话时长 ---- */
   const [activeSince, setActiveSince] = useState<number | null>(null)
@@ -155,7 +158,7 @@ export default function Call() {
   const dial = () => {
     const n = number.trim()
     if (!n) return
-    run('dial', () => api.post('/api/call/dial', { number: n }), '拨号中…')
+    run('dial', () => api.post('/api/call/dial', { number: n }), t('call.dialingToast'))
   }
   const hangup = () => run('hangup', () => api.post('/api/call/hangup'))
   const answer = () => run('answer', () => api.post('/api/call/answer'))
@@ -182,16 +185,16 @@ export default function Call() {
   const [ussdSession, setUssdSession] = useState(false)
   const [ussdBusy, setUssdBusy] = useState(false)
 
-  const ussdSend = async (text: string, isReply: boolean) => {
-    const t = text.trim()
-    if (!t) return
+  const ussdSend = async (raw: string, isReply: boolean) => {
+    const text = raw.trim()
+    if (!text) return
     setUssdBusy(true)
     try {
       const r = await api.post(
         isReply ? '/api/ussd/respond' : '/api/ussd/send',
-        isReply ? { reply: t } : { code: t },
+        isReply ? { reply: text } : { code: text },
       )
-      setUssdLog((prev) => [...prev, { q: t, a: String(r?.response ?? '（无响应）'), session: !!r?.session_active }])
+      setUssdLog((prev) => [...prev, { q: text, a: String(r?.response ?? t('call.ussdNoResp')), session: !!r?.session_active }])
       setUssdSession(!!r?.session_active)
       if (isReply) setUssdReply('')
       else setUssdCode('')
@@ -207,7 +210,7 @@ export default function Call() {
     try {
       await api.post('/api/ussd/cancel')
       setUssdSession(false)
-      toast.success('USSD 会话已取消')
+      toast.success(t('call.ussdCancelled'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -228,7 +231,7 @@ export default function Call() {
       const d = await api.get('/api/stk/menu')
       setStk({
         supported: !!d?.supported,
-        title: d?.title || 'SIM 应用',
+        title: d?.title || t('call.stkTitle'),
         items: Array.isArray(d?.items) ? d.items : [],
         reason: d?.reason,
       })
@@ -249,10 +252,10 @@ export default function Call() {
     try {
       const d = await api.post('/api/stk/select', { item_id: item.id })
       if (d?.type === 'menu') {
-        setStk({ supported: true, title: d?.title || 'SIM 应用', items: Array.isArray(d?.items) ? d.items : [] })
+        setStk({ supported: true, title: d?.title || t('call.stkTitle'), items: Array.isArray(d?.items) ? d.items : [] })
         setStkDisplay(null)
       } else {
-        setStkDisplay(String(d?.data ?? '（无内容）'))
+        setStkDisplay(String(d?.data ?? t('call.stkNoContent')))
       }
     } catch (e: any) {
       toast.error(e.message)
@@ -276,19 +279,19 @@ export default function Call() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="通话" desc="拨打电话 · USSD 查询 · SIM 应用（STK）" />
+      <PageHeader title={t('call.title')} desc={t('call.desc')} />
 
       <div className="grid gap-3 lg:grid-cols-2">
         {/* 通话状态 */}
-        <Card title="通话状态" icon={<Phone size={15} />} extra={<Badge tone={meta.badge}>{meta.label}</Badge>}>
+        <Card title={t('call.statusCard')} icon={<Phone size={15} />} extra={<Badge tone={meta.badge}>{phaseLabel}</Badge>}>
           <div className="flex flex-col items-center gap-1.5 py-2 text-center">
             <div className={`flex h-16 w-16 items-center justify-center rounded-full ${meta.circle}`}>
               {phaseIcon}
             </div>
-            <div className="mt-1 text-base font-semibold text-slate-800 dark:text-slate-100">{meta.label}</div>
+            <div className="mt-1 text-base font-semibold text-slate-800 dark:text-slate-100">{phaseLabel}</div>
             <div className="tabular text-sm text-slate-400">
-              {phase === 'idle' ? '无进行中的通话' : current?.number || '未知号码'}
-              {current && <span className="ml-1 text-xs">({current.dir === 'mt' ? '呼入' : '呼出'})</span>}
+              {phase === 'idle' ? t('call.noCall') : current?.number || t('sms.unknownNumber')}
+              {current && <span className="ml-1 text-xs">({current.dir === 'mt' ? t('call.incomingDir') : t('call.outgoingDir')})</span>}
             </div>
             {phase === 'active' && (
               <div className="tabular text-2xl font-bold text-emerald-500">{fmtDur(durSec)}</div>
@@ -303,22 +306,22 @@ export default function Call() {
                   loading={acting === 'answer'}
                   onClick={answer}
                 >
-                  接听
+                  {t('call.answer')}
                 </Button>
                 <Button variant="danger" icon={<PhoneOff size={14} />} loading={acting === 'hangup'} onClick={hangup}>
-                  挂断
+                  {t('call.hangup')}
                 </Button>
               </>
             )}
             {(phase === 'active' || phase === 'held' || phase === 'dialing' || phase === 'alerting') && (
               <Button variant="danger" icon={<PhoneOff size={14} />} loading={acting === 'hangup'} onClick={hangup}>
-                挂断
+                {t('call.hangup')}
               </Button>
             )}
             {phase === 'active' && (
               <span className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                 {muted ? <MicOff size={14} className="text-red-400" /> : <Mic size={14} />}
-                静音
+                {t('call.mute')}
                 <Toggle checked={muted} loading={acting === 'mute'} onChange={toggleMute} />
               </span>
             )}
@@ -327,19 +330,19 @@ export default function Call() {
 
         {/* 拨号盘 */}
         <Card
-          title={inCall ? 'DTMF 键盘' : '拨号盘'}
+          title={inCall ? t('call.dtmfPad') : t('call.dialPad')}
           icon={<Hash size={15} />}
-          extra={inCall ? <Badge tone="green">按键发送 DTMF</Badge> : undefined}
+          extra={inCall ? <Badge tone="green">{t('call.dtmfBadge')}</Badge> : undefined}
         >
           <div className="tabular flex h-12 items-center justify-center rounded-xl bg-slate-100 px-3 text-2xl font-semibold tracking-widest text-slate-800 dark:bg-white/5 dark:text-slate-100">
             {inCall ? (
               <span className="text-base font-normal tracking-normal text-slate-400">
-                {current?.number || '通话中'}
+                {current?.number || t('call.phase.active')}
               </span>
             ) : number ? (
               number
             ) : (
-              <span className="text-base font-normal tracking-normal text-slate-400">请输入号码</span>
+              <span className="text-base font-normal tracking-normal text-slate-400">{t('call.enterNumber')}</span>
             )}
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2">
@@ -357,7 +360,7 @@ export default function Call() {
           {!inCall && (
             <div className="mt-2 grid grid-cols-2 gap-2">
               <Button variant="secondary" icon={<Delete size={15} />} disabled={!number} onClick={backspace}>
-                删除
+                {t('common.delete')}
               </Button>
               <Button
                 variant="success"
@@ -366,7 +369,7 @@ export default function Call() {
                 disabled={!number.trim()}
                 onClick={dial}
               >
-                拨打
+                {t('call.dial')}
               </Button>
             </div>
           )}
@@ -376,15 +379,15 @@ export default function Call() {
       <div className="grid gap-3 lg:grid-cols-2">
         {/* USSD */}
         <Card
-          title="USSD 查询"
+          title={t('call.ussdTitle')}
           icon={<Terminal size={15} />}
-          extra={ussdSession ? <Badge tone="green">会话中</Badge> : undefined}
+          extra={ussdSession ? <Badge tone="green">{t('call.ussdActive')}</Badge> : undefined}
         >
           <div className="flex gap-2">
             <Input
               value={ussdCode}
               onChange={(e) => setUssdCode(e.target.value)}
-              placeholder="输入代码，如 *123#"
+              placeholder={t('call.ussdPlaceholder')}
               onKeyDown={(e) => e.key === 'Enter' && ussdSend(ussdCode, false)}
             />
             <Button
@@ -393,7 +396,7 @@ export default function Call() {
               disabled={!ussdCode.trim()}
               onClick={() => ussdSend(ussdCode, false)}
             >
-              发送
+              {t('common.send')}
             </Button>
           </div>
 
@@ -403,7 +406,7 @@ export default function Call() {
                 <div key={i} className="rounded-xl bg-slate-50 p-2.5 text-sm dark:bg-white/5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="tabular font-mono text-xs font-semibold text-brand-500">{x.q}</span>
-                    {x.session ? <Badge tone="green">可回复</Badge> : <Badge tone="slate">已结束</Badge>}
+                    {x.session ? <Badge tone="green">{t('call.ussdReplyReady')}</Badge> : <Badge tone="slate">{t('call.ussdEnded')}</Badge>}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap break-all text-slate-700 dark:text-slate-200">{x.a}</p>
                 </div>
@@ -416,7 +419,7 @@ export default function Call() {
               <Input
                 value={ussdReply}
                 onChange={(e) => setUssdReply(e.target.value)}
-                placeholder="回复选项，如 1"
+                placeholder={t('call.ussdReplyPh')}
                 onKeyDown={(e) => e.key === 'Enter' && ussdSend(ussdReply, true)}
               />
               <Button
@@ -425,35 +428,35 @@ export default function Call() {
                 disabled={!ussdReply.trim()}
                 onClick={() => ussdSend(ussdReply, true)}
               >
-                回复
+                {t('common.reply')}
               </Button>
               <Button variant="danger" icon={<Ban size={13} />} loading={ussdBusy} onClick={ussdCancel}>
-                取消会话
+                {t('call.ussdCancel')}
               </Button>
             </div>
           )}
 
-          {ussdLog.length === 0 && <EmptyState text="发送 USSD 代码查询话费、流量等" icon={<Terminal size={22} />} />}
+          {ussdLog.length === 0 && <EmptyState text={t('call.ussdEmpty')} icon={<Terminal size={22} />} />}
         </Card>
 
         {/* STK */}
         <Card
-          title={stk?.title || 'SIM 应用（STK）'}
+          title={stk?.title || t('call.stkTitle')}
           icon={<CreditCard size={15} />}
           extra={
             <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} loading={stkLoading} onClick={loadStk}>
-              刷新
+              {t('common.refresh')}
             </Button>
           }
         >
           {stkLoading && !stk ? (
-            <Spinner text="读取 SIM 菜单…" />
+            <Spinner text={t('call.stkLoading')} />
           ) : !stk ? (
-            <EmptyState text="未能读取 STK 菜单" />
+            <EmptyState text={t('call.stkReadFail')} />
           ) : !stk.supported ? (
-            <EmptyState text={stk.reason ? `SIM 不支持 STK（${stk.reason}）` : 'SIM 不支持 STK'} icon={<CreditCard size={22} />} />
+            <EmptyState text={stk.reason ? `${t('call.stkUnsupported')} (${stk.reason})` : t('call.stkUnsupported')} icon={<CreditCard size={22} />} />
           ) : stk.items.length === 0 ? (
-            <EmptyState text={stk.reason ? `暂无可用的菜单（${stk.reason}）` : '暂无可用的 SIM 应用菜单'} icon={<CreditCard size={22} />} />
+            <EmptyState text={stk.reason ? `${t('call.stkEmpty')} (${stk.reason})` : t('call.stkEmpty')} icon={<CreditCard size={22} />} />
           ) : (
             <div className="space-y-2">
               {stk.items.map((item) => (

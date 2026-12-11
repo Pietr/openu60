@@ -1,0 +1,30 @@
+# Enforce LF line endings across all text/source files on every OS (Windows/macOS/Linux)
+# so diffs stay clean and shell scripts never fail on BusyBox/Linux due to CRLF.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.swift text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.toml text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+
+*.ttf binary
+*.otf binary
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.bin binary

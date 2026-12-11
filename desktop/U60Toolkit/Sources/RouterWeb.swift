@@ -13,27 +13,29 @@ enum RouterWeb {
 
     private static let anonymous = String(repeating: "0", count: 32)
 
-    static func enableDebugMode(gateway: String, password: String) async throws {
-        let info = try await call(gateway, session: anonymous, object: "zwrt_web", method: "web_login_info", params: ["": ""])
+    static func enableDebugMode(gateway: String, password: String, lang: AppLang = .enUs) async throws {
+        let info = try await call(gateway, session: anonymous, object: "zwrt_web", method: "web_login_info", params: ["": ""], lang: lang)
         guard let salt = info["zte_web_sault"] as? String, !salt.isEmpty else {
-            throw Failure(message: "路由器没有返回登录参数，确认地址是 \(gateway) 并且这台 Mac 连着它。")
+            throw Failure(message: I18n.tf("web.noParams", lang: lang, ["gw": gateway]))
         }
         let h1 = hex(SHA256.hash(data: Data(password.utf8)))
         let h2 = hex(SHA256.hash(data: Data((h1 + salt).utf8)))
-        let login = try await call(gateway, session: anonymous, object: "zwrt_web", method: "web_login", params: ["password": h2])
+        let login = try await call(gateway, session: anonymous, object: "zwrt_web", method: "web_login", params: ["password": h2], lang: lang)
         guard let session = login["ubus_rpc_session"] as? String, !session.isEmpty else {
-            throw Failure(message: "后台密码不对，或者登录次数太多被暂时锁定了。")
+            throw Failure(message: I18n.t("web.badPw", lang: lang))
         }
-        _ = try await call(gateway, session: session, object: "zwrt_bsp.usb", method: "set", params: ["mode": "debug"])
+        _ = try await call(gateway, session: session, object: "zwrt_bsp.usb", method: "set", params: ["mode": "debug"], lang: lang)
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String {
         digest.map { String(format: "%02X", $0) }.joined()
     }
 
-    private static func call(_ gateway: String, session: String, object: String, method: String, params: [String: Any]) async throws -> [String: Any] {
+    private static func call(_ gateway: String, session: String, object: String, method: String, params: [String: Any], lang: AppLang) async throws -> [String: Any] {
         let ms = Int(Date().timeIntervalSince1970 * 1000)
-        guard let url = URL(string: "http://\(gateway)/ubus/?t=\(ms)") else { throw Failure(message: "地址无效：\(gateway)") }
+        guard let url = URL(string: "http://\(gateway)/ubus/?t=\(ms)") else {
+            throw Failure(message: I18n.tf("web.badUrl", lang: lang, ["gw": gateway]))
+        }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -46,14 +48,14 @@ enum RouterWeb {
         do {
             (data, _) = try await URLSession.shared.data(for: request)
         } catch {
-            throw Failure(message: "连不上 http://\(gateway)：\(error.localizedDescription)")
+            throw Failure(message: I18n.tf("web.connErr", lang: lang, ["gw": gateway, "err": error.localizedDescription]))
         }
         guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
               let result = list.first?["result"] as? [Any] else {
-            throw Failure(message: "路由器的回应看不懂。")
+            throw Failure(message: I18n.t("web.badResp", lang: lang))
         }
         if let code = result.first as? Int, code != 0 {
-            throw Failure(message: "路由器拒绝了请求（错误 \(code)）。")
+            throw Failure(message: I18n.tf("web.rejected", lang: lang, ["code": "\(code)"]))
         }
         return result.count > 1 ? (result[1] as? [String: Any] ?? [:]) : [:]
     }

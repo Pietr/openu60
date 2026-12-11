@@ -2,6 +2,7 @@
 
 use super::{button, Action, Hits};
 use crate::gfx::{palette, Align, Canvas, FontId, Rgba};
+use crate::i18n::tr;
 use crate::model::Status;
 
 /// How long the prompt stays up without a tap.
@@ -13,13 +14,13 @@ pub fn draw(c: &mut Canvas, s: &Status) -> Hits {
     let (x, w) = (18.0, 284.0);
     let (y, h) = (70.0, 352.0);
     c.rrect(x, y, w, h, 22.0, Rgba(24, 30, 46, 250));
-    c.text(FontId::Sans, "已连接 USB", 160.0, y + 36.0, 17.0, palette::WHITE, Align::Center);
-    c.text(FontId::Sans, "选择 USB 口的用途", 160.0, y + 58.0, 11.0, palette::DIM, Align::Center);
+    c.text(FontId::Sans, tr(s.lang, "usb.prompt_title"), 160.0, y + 36.0, 17.0, palette::WHITE, Align::Center);
+    c.text(FontId::Sans, tr(s.lang, "usb.prompt_sub"), 160.0, y + 58.0, 11.0, palette::DIM, Align::Center);
     let options: [(&str, &str, Action); 4] = [
-        ("网络共享（正常）", "user", Action::UsbMode("user".into())),
-        ("调试（ADB）", "debug", Action::UsbMode("debug".into())),
-        ("仅充电", "charging", Action::UsbMode("charging".into())),
-        ("给对方供电", "", Action::PowerbankToggle),
+        (tr(s.lang, "usb.mode_user"), "user", Action::UsbMode("user".into())),
+        (tr(s.lang, "usb.mode_debug"), "debug", Action::UsbMode("debug".into())),
+        (tr(s.lang, "usb.mode_charging"), "charging", Action::UsbMode("charging".into())),
+        (tr(s.lang, "usb.powerbank"), "", Action::PowerbankToggle),
     ];
     for (i, (label, mode, action)) in options.into_iter().enumerate() {
         let by = y + 76.0 + i as f32 * 56.0;
@@ -27,10 +28,11 @@ pub fn draw(c: &mut Canvas, s: &Status) -> Hits {
         let fill = if current { Rgba(70, 150, 255, 110) } else { Rgba(255, 255, 255, 26) };
         let r = button(c, x + 16.0, by, w - 32.0, 46.0, label, fill);
         if current {
-            c.text(FontId::Sans, if mode.is_empty() { "已打开" } else { "使用中" }, x + w - 28.0, by + 28.0, 10.0, palette::SKY, Align::Right);
+            let tag = if mode.is_empty() { tr(s.lang, "common.on") } else { tr(s.lang, "common.active") };
+            c.text(FontId::Sans, tag, x + w - 28.0, by + 28.0, 10.0, palette::SKY, Align::Right);
         }
         hits.push((action, r));
     }
-    hits.push((Action::UsbPromptClose, button(c, x + 16.0, y + h - 54.0, w - 32.0, 40.0, "不用改", Rgba(255, 255, 255, 14))));
+    hits.push((Action::UsbPromptClose, button(c, x + 16.0, y + h - 54.0, w - 32.0, 40.0, tr(s.lang, "usb.keep_btn"), Rgba(255, 255, 255, 14))));
     hits
 }

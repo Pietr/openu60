@@ -2,10 +2,12 @@ import React, { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Wifi, Lock, Loader2 } from 'lucide-react'
 import { login } from '../lib/api'
+import { LanguageSwitcher, useI18n } from '../i18n'
 
 export default function Login() {
   const nav = useNavigate()
   const loc = useLocation() as any
+  const { t, syncAfterLogin } = useI18n()
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -18,10 +20,11 @@ export default function Login() {
     setError(null)
     try {
       await login(password)
+      await syncAfterLogin()
       const to = loc?.state?.from?.pathname || '/'
       nav(to, { replace: true })
     } catch (e: any) {
-      setError(e?.message || '登录失败')
+      setError(e?.message || t('login.failed'))
       setShake((s) => s + 1)
     } finally {
       setLoading(false)
@@ -30,6 +33,9 @@ export default function Login() {
 
   return (
     <div className="flex min-h-full items-center justify-center bg-slate-100 p-4 dark:bg-surface-950">
+      <div className="fixed right-4 top-4 z-10">
+        <LanguageSwitcher />
+      </div>
       {/* 背景光斑 */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-brand-500/10 blur-3xl dark:bg-brand-500/15" />
@@ -42,8 +48,8 @@ export default function Login() {
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-700 text-white shadow-lg shadow-brand-600/30">
               <Wifi size={26} strokeWidth={2.2} />
             </div>
-            <h1 className="text-lg font-bold text-slate-800 dark:text-white">U60 Pro 管理面板</h1>
-            <p className="mt-1 text-xs text-slate-400">ZTE U60 Pro 随身 WiFi · zte-agent</p>
+            <h1 className="text-lg font-bold text-slate-800 dark:text-white">{t('login.title')}</h1>
+            <p className="mt-1 text-xs text-slate-400">{t('login.subtitle')}</p>
           </div>
 
           <form onSubmit={submit} className="space-y-4">
@@ -54,7 +60,7 @@ export default function Login() {
                 autoFocus
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="请输入管理密码"
+                placeholder={t('login.placeholder')}
                 className="w-full rounded-xl border border-slate-300/80 bg-white py-2.5 pl-10 pr-3 text-sm outline-none transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-white/10 dark:bg-white/5 dark:text-white"
               />
             </div>
@@ -69,14 +75,14 @@ export default function Login() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition-all hover:bg-brand-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
             >
               {loading && <Loader2 size={15} className="animate-spin" />}
-              登 录
+              {t('login.submit')}
             </button>
           </form>
 
           <p className="mt-6 text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
-            使用 zte-agent 部署时设置的密码登录
+            {t('login.hint1')}
             <br />
-            （setup.sh / deploy.sh 中的 agent 密码）
+            {t('login.hint2')}
           </p>
         </div>
       </div>

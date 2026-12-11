@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::ui;
+use crate::{i18n, ui};
 
 #[derive(Clone)]
 pub struct Adb {
@@ -14,7 +14,7 @@ pub struct Adb {
 
 const EXE: &str = if cfg!(windows) { "adb.exe" } else { "adb" };
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     if cfg!(windows) {
         let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         base.join("OpenU60")
@@ -66,17 +66,19 @@ pub fn find() -> Option<Adb> {
 /// Downloads a zip from Google and unpacks it into the per-user data folder.
 pub fn fetch_zip(url: &str, what: &str) -> Result<PathBuf, String> {
     let dir = data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
-    ui::info(&format!("正在从 Google 下载{what}（{url}，约 9 MB）……"));
-    let mut resp = ureq::get(url).call().map_err(|e| format!("下载失败：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        i18n::tr("adb.mkdirFail", &[("dir", &dir.display().to_string()), ("err", &e.to_string())])
+    })?;
+    ui::info(&i18n::tr("adb.downloading", &[("what", what), ("url", url)]));
+    let mut resp = ureq::get(url).call().map_err(|e| i18n::tr("adb.dlFail", &[("err", &e.to_string())]))?;
     let bytes = resp
         .body_mut()
         .with_config()
         .limit(200 * 1024 * 1024)
         .read_to_vec()
-        .map_err(|e| format!("下载失败：{e}"))?;
+        .map_err(|e| i18n::tr("adb.dlFail", &[("err", &e.to_string())]))?;
     let zip = dir.join("download.zip");
-    std::fs::write(&zip, &bytes).map_err(|e| format!("保存失败：{e}"))?;
+    std::fs::write(&zip, &bytes).map_err(|e| i18n::tr("adb.saveFail", &[("err", &e.to_string())]))?;
     // Windows 10 and later ship bsdtar, which unpacks zip files; macOS and Linux have unzip.
     let status = if cfg!(windows) {
         Command::new("tar").arg("-xf").arg(&zip).arg("-C").arg(&dir).status()
@@ -86,7 +88,7 @@ pub fn fetch_zip(url: &str, what: &str) -> Result<PathBuf, String> {
     let _ = std::fs::remove_file(&zip);
     match status {
         Ok(s) if s.success() => Ok(dir),
-        _ => Err(format!("解压{what}失败")),
+        _ => Err(i18n::tr("adb.unpackFail", &[("what", what)])),
     }
 }
 
@@ -96,10 +98,10 @@ pub fn download() -> Result<Adb, String> {
     let dir = fetch_zip(&format!("https://dl.google.com/android/repository/platform-tools-latest-{os}.zip"), " adb")?;
     let path = dir.join("platform-tools").join(EXE);
     if path.is_file() {
-        ui::ok(&format!("adb 已就绪：{}", path.display()));
+        ui::ok(&i18n::tr("adb.ready", &[("path", &path.display().to_string())]));
         Ok(Adb { path })
     } else {
-        Err("下载的压缩包里没有 adb".into())
+        Err(i18n::t("adb.missingInZip"))
     }
 }
 
@@ -145,7 +147,11 @@ impl Adb {
     pub fn push(&self, local: &Path, remote: &str) -> Result<(), String> {
         let local_s = local.to_string_lossy().to_string();
         let o = self.run(&["push", &local_s, remote]);
-        if o.ok { Ok(()) } else { Err(format!("复制到路由器失败（{remote}）：{}", o.stderr.trim())) }
+        if o.ok {
+            Ok(())
+        } else {
+            Err(i18n::tr("adb.pushFail", &[("remote", remote), ("err", o.stderr.trim())]))
+        }
     }
 
     /// Writes bytes to a temporary file and pushes it.
@@ -154,7 +160,7 @@ impl Adb {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
         tmp.push(format!("openu60-{}", hex::encode(rnd)));
-        std::fs::write(&tmp, data).map_err(|e| format!("无法写临时文件：{e}"))?;
+        std::fs::write(&tmp, data).map_err(|e| i18n::tr("adb.tmpFail", &[("err", &e.to_string())]))?;
         let r = self.push(&tmp, remote);
         let _ = std::fs::remove_file(&tmp);
         r
@@ -172,7 +178,7 @@ impl Adb {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("无法运行 adb：{e}"))?;
+            .map_err(|e| i18n::tr("adb.execFail", &[("err", &e.to_string())]))?;
         let mut out = child.stdout.take().unwrap();
         let r = sink(&mut out);
         drop(out);

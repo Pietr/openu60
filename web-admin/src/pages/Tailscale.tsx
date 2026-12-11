@@ -20,6 +20,7 @@ import {
 import { api } from '../lib/api'
 import { usePolledData } from '../lib/hooks'
 import { fmtTime } from '../lib/format'
+import { useI18n } from '../i18n'
 import {
   Badge,
   Button,
@@ -79,24 +80,30 @@ type ReleaseInfo = {
   tarball?: string
 }
 
-const STATE_META: Record<string, { label: string; tone: Tone; hint?: string }> = {
-  healthy: { label: '已连接', tone: 'green' },
-  degraded: { label: '已连接但离线', tone: 'red', hint: '守护进程在运行，但节点显示离线' },
-  connecting: { label: '连接中', tone: 'yellow' },
-  starting: { label: '启动中', tone: 'yellow' },
-  respawning: { label: '重启中', tone: 'yellow' },
-  paused: { label: '已暂停', tone: 'slate' },
-  disabled: { label: '已关闭', tone: 'slate' },
-  awaiting_setup: { label: '待登录', tone: 'yellow' },
-  needs_login: { label: '需要重新登录', tone: 'yellow' },
-  pending_approval: { label: '等待设备授权', tone: 'yellow' },
-  updating: { label: '更新中', tone: 'yellow' },
-  not_installed: { label: '未安装', tone: 'slate' },
-  unknown: { label: '未知', tone: 'slate' },
+const STATE_TONES: Record<string, Tone> = {
+  healthy: 'green',
+  degraded: 'red',
+  connecting: 'yellow',
+  starting: 'yellow',
+  respawning: 'yellow',
+  paused: 'slate',
+  disabled: 'slate',
+  awaiting_setup: 'yellow',
+  needs_login: 'yellow',
+  pending_approval: 'yellow',
+  updating: 'yellow',
+  not_installed: 'slate',
+  unknown: 'slate',
 }
 
-function stateMeta(state: string) {
-  return STATE_META[state] ?? { label: state || '未知', tone: 'slate' as Tone }
+function stateMeta(state: string, t: (key: string) => string): { label: string; tone: Tone; hint?: string } {
+  const tone = STATE_TONES[state] ?? 'slate'
+  const known = state in STATE_TONES
+  const label = known
+    ? t(state === 'unknown' ? 'common.unknown' : `ts.state.${state}`)
+    : state || t('common.unknown')
+  const hint = state === 'degraded' ? t('ts.state.degradedHint') : undefined
+  return { label, tone, hint }
 }
 
 function displayDnsName(name: string | null) {
@@ -154,12 +161,13 @@ function parseRoutes(value: string) {
 }
 
 export default function TailscalePage() {
+  const { t } = useI18n()
   const statusPoll = usePolledData<TailscaleStatus>(
     () => api.get('/api/tailscale/status'),
     5000,
   )
   const status = statusPoll.data
-  const meta = stateMeta(status?.state ?? 'unknown')
+  const meta = stateMeta(status?.state ?? 'unknown', t)
 
   const [busy, setBusy] = useState('')
   const [authKey, setAuthKey] = useState('')
@@ -220,17 +228,17 @@ export default function TailscalePage() {
     }
   }
 
-  const enable = () => run('enable', () => api.post('/api/tailscale/enable'), '已请求启用 Tailscale')
+  const enable = () => run('enable', () => api.post('/api/tailscale/enable'), t('ts.enableToast'))
   const disable = () =>
     run('disable', async () => {
       await api.post('/api/tailscale/disable')
       setConfirmDisable(false)
-    }, 'Tailscale 已关闭')
+    }, t('ts.disableToast'))
 
   const setup = async () => {
     const key = authKey.trim()
     if (!key) {
-      toast.error('请输入 auth key')
+      toast.error(t('ts.needAuthKey'))
       return
     }
     setBusy('setup')
@@ -238,7 +246,7 @@ export default function TailscalePage() {
       await api.post('/api/tailscale/setup', { auth_key: key })
       setAuthKey('')
       setLoginUrl(null)
-      toast.success('Tailscale 登录成功')
+      toast.success(t('ts.loginOk'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -254,10 +262,10 @@ export default function TailscalePage() {
       if (data?.login_url) {
         setLoginUrl(data.login_url)
         setLoginPending(false)
-        toast.success('登录链接已生成')
+        toast.success(t('ts.loginLinkReady'))
       } else {
         setLoginPending(true)
-        toast.info('等待 Tailscale 生成登录链接…')
+        toast.info(t('ts.loginLinkWait'))
       }
       await refresh()
     } catch (e: any) {
@@ -270,20 +278,20 @@ export default function TailscalePage() {
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      toast.success('已复制')
+      toast.success(t('common.copied'))
     } catch {
-      toast.error('复制失败，请手动选择文本')
+      toast.error(t('common.copyFail'))
     }
   }
 
   const saveConfig = async () => {
     if (!validHostname(hostname)) {
-      toast.error('Hostname 只能使用 1-63 个字母、数字或连字符')
+      toast.error(t('ts.badHost'))
       return
     }
     const routeList = parseRoutes(routes)
     if (routeList.some((r) => !validCidr(r))) {
-      toast.error('路由必须是 IPv4 CIDR，例如 192.168.0.0/24')
+      toast.error(t('ts.badCidr'))
       return
     }
     setBusy('config')
@@ -294,7 +302,7 @@ export default function TailscalePage() {
         hold_wakelock: holdWake,
         tailscale_ssh: ssh,
       })
-      toast.success('Tailscale 设置已保存')
+      toast.success(t('ts.cfgSaved'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -310,7 +318,7 @@ export default function TailscalePage() {
       setRelease(data)
       setUpdateVersion(data.version)
       setUpdateSha(data.sha256)
-      toast.success(`最新稳定版：${data.version}`)
+      toast.success(t('ts.latestToast', { ver: data.version }))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -320,11 +328,11 @@ export default function TailscalePage() {
 
   const confirmInstallUpdate = () => {
     if (!validVersion(updateVersion)) {
-      toast.error('版本号只能包含数字和点')
+      toast.error(t('ts.badVer'))
       return
     }
     if (!validSha(updateSha)) {
-      toast.error('SHA256 必须是 64 位十六进制')
+      toast.error(t('ts.badSha'))
       return
     }
     setConfirmUpdate(true)
@@ -338,7 +346,7 @@ export default function TailscalePage() {
         sha256: updateSha.trim(),
       })
       setConfirmUpdate(false)
-      toast.success('已开始安装/更新，状态会自动刷新')
+      toast.success(t('ts.updateStarted'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -354,7 +362,7 @@ export default function TailscalePage() {
       setConfirmLogout(false)
       setLogoutWarning(data?.warning ?? null)
       setLoginUrl(null)
-      toast.success('已登出 Tailscale')
+      toast.success(t('ts.logoutOk'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -380,10 +388,10 @@ export default function TailscalePage() {
 
   const routeSummary = useMemo(() => {
     if (!status) return '--'
-    return (status.advertise_routes ?? []).length ? status.advertise_routes.join(', ') : '未宣告'
-  }, [status])
+    return (status.advertise_routes ?? []).length ? status.advertise_routes.join(', ') : t('ts.notAdvertised')
+  }, [status, t])
 
-  if (statusPoll.loading && !status) return <Spinner text="加载 Tailscale 状态…" />
+  if (statusPoll.loading && !status) return <Spinner text={t('ts.loading')} />
   if (statusPoll.error && !status) {
     return <ErrorBox error={statusPoll.error} onRetry={statusPoll.refresh} />
   }
@@ -392,7 +400,7 @@ export default function TailscalePage() {
     <div className="space-y-4">
       <PageHeader
         title="Tailscale"
-        desc="远程访问 · 设备登录 · 路由与版本"
+        desc={t('ts.desc')}
         extra={
           <Button
             variant="secondary"
@@ -401,7 +409,7 @@ export default function TailscalePage() {
             loading={statusPoll.loading}
             onClick={() => void refresh()}
           >
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       />
@@ -409,10 +417,7 @@ export default function TailscalePage() {
       {enabled && (
         <div className="flex items-start gap-2 rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <ShieldAlert size={17} className="mt-0.5 shrink-0" />
-          <span>
-            如果你正在通过 Tailscale 远程访问本页面，关闭、登出或更新会立即断开连接。
-            请确保你有本地网络或 SSH/ADB 访问权限。
-          </span>
+          <span>{t('ts.remoteWarn')}</span>
         </div>
       )}
 
@@ -420,22 +425,21 @@ export default function TailscalePage() {
         <div className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
           <AlertTriangle size={17} className="mt-0.5 shrink-0" />
           <div>
-            <div className="font-medium">已登出，但节点 key 可能没有失效</div>
+            <div className="font-medium">{t('ts.logoutWarnTitle')}</div>
             <div className="mt-1 break-all font-mono text-xs">{logoutWarning}</div>
             <div className="mt-1 text-xs opacity-80">
-              请到
               <a
                 href="https://login.tailscale.com/admin/machines"
                 target="_blank"
                 rel="noreferrer"
-                className="mx-1 underline"
+                className="mr-1 underline"
               >
-                Tailscale 管理后台
+                {t('ts.adminConsole')}
               </a>
-              删除这台机器。
+              {t('ts.logoutWarnEnd')}
             </div>
             <Button size="sm" variant="ghost" className="mt-2" onClick={() => setLogoutWarning(null)}>
-              知道了
+              {t('ts.ack')}
             </Button>
           </div>
         </div>
@@ -451,7 +455,7 @@ export default function TailscalePage() {
       {health.length > 0 && (
         <div className="rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle size={16} /> Tailscale 健康警告
+            <AlertTriangle size={16} /> {t('ts.healthWarn')}
           </div>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
             {health.map((h, i) => (
@@ -464,7 +468,7 @@ export default function TailscalePage() {
       {wakelockFailing && (
         <div className="flex items-start gap-2 rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <Clock size={17} className="mt-0.5 shrink-0" />
-          <span>“保持路由器唤醒”已开启，但路由器拒绝了 wakelock，设备可能休眠后失联。</span>
+          <span>{t('ts.wakeFail')}</span>
         </div>
       )}
 
@@ -472,9 +476,9 @@ export default function TailscalePage() {
         <div className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
           <AlertTriangle size={17} className="mt-0.5 shrink-0" />
           <div>
-            <div className="font-medium">节点 key 已过期</div>
+            <div className="font-medium">{t('ts.keyExpiredTitle')}</div>
             <div className="mt-1 text-xs opacity-80">
-              远程访问已中断，需要重新登录；请同时到 Tailscale 管理后台检查该机器的 key 过期设置。
+              {t('ts.keyExpiredDesc')}
             </div>
           </div>
         </div>
@@ -484,18 +488,17 @@ export default function TailscalePage() {
         <div className="flex items-start gap-2 rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <Clock size={17} className="mt-0.5 shrink-0" />
           <div>
-            <div className="font-medium">节点 key 将在 {keyDays} 天后过期</div>
+            <div className="font-medium">{t('ts.keySoonTitle', { days: keyDays })}</div>
             <div className="mt-1 text-xs opacity-80">
-              过期后远程访问会停止，只能从局域网恢复。建议在
+              {t('ts.keySoonDesc')}
               <a
                 href="https://login.tailscale.com/admin/machines"
                 target="_blank"
                 rel="noreferrer"
                 className="mx-1 underline"
               >
-                Tailscale 管理后台
+                {t('ts.adminConsole')}
               </a>
-              为该机器关闭 key expiry。
             </div>
           </div>
         </div>
@@ -505,13 +508,13 @@ export default function TailscalePage() {
         <div className="flex items-start gap-2 rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <AlertTriangle size={17} className="mt-0.5 shrink-0" />
           <span>
-            固定版本 {status?.pinned_version} 与运行版本 {status?.client_version} 不一致，更新可能没有生效。
+            {t('ts.verMismatch', { pinned: status?.pinned_version ?? '', running: status?.client_version ?? '' })}
           </span>
         </div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="连接状态" icon={<Globe size={17} />}>
+        <Card title={t('ts.connCard')} icon={<Globe size={17} />}>
           <div className="grid grid-cols-2 gap-4">
             <Stat
               label="Tailscale"
@@ -521,32 +524,32 @@ export default function TailscalePage() {
               icon={meta.tone === 'green' ? <ShieldCheck size={18} /> : <Globe size={18} />}
             />
             <Stat
-              label="客户端版本"
+              label={t('ts.clientVer')}
               value={status?.client_version ?? '--'}
-              sub={status?.pinned_version ? `固定：${status.pinned_version}` : '未固定版本'}
+              sub={status?.pinned_version ? t('ts.pinnedSub', { ver: status.pinned_version }) : t('ts.unpinnedSub')}
               icon={<Download size={18} />}
             />
           </div>
           <dl className="mt-3 divide-y divide-slate-100 dark:divide-white/5">
             <KV k="Tailscale IP" v={ips.length ? ips.join(', ') : '--'} mono />
-            <KV k="DNS 名" v={displayDnsName(status?.dns_name ?? null)} mono />
-            <KV k="连接路径" v={status ? pathText(status) : '--'} />
+            <KV k={t('ts.dnsName')} v={displayDnsName(status?.dns_name ?? null)} mono />
+            <KV k={t('ts.path')} v={status ? pathText(status) : '--'} />
             <KV
-              k="Key 过期"
+              k={t('ts.keyExpiry')}
               v={
                 status?.expired ? (
-                  <Badge tone="red">已过期</Badge>
+                  <Badge tone="red">{t('ts.expired')}</Badge>
                 ) : !status?.key_expiry ? (
-                  <Badge tone="green">永不过期</Badge>
+                  <Badge tone="green">{t('ts.neverExpire')}</Badge>
                 ) : keyDays != null && keyDays <= 14 ? (
-                  <Badge tone="yellow">{keyDays} 天后</Badge>
+                  <Badge tone="yellow">{t('ts.inDays', { n: keyDays })}</Badge>
                 ) : (
                   keyExpiryDate?.toLocaleString() ?? status?.key_expiry ?? '--'
                 )
               }
             />
-            <KV k="守护进程" v={status?.daemon_running ? '运行中' : '未运行'} />
-            <KV k="状态机" v={status?.state ?? '--'} mono />
+            <KV k={t('ts.daemon')} v={status?.daemon_running ? t('common.running') : t('common.stopped')} />
+            <KV k={t('ts.stateMachine')} v={status?.state ?? '--'} mono />
           </dl>
           <div className="mt-4 flex flex-wrap gap-2">
             {!enabled ? (
@@ -556,7 +559,7 @@ export default function TailscalePage() {
                 disabled={!installed || updating}
                 onClick={enable}
               >
-                启用远程访问
+                {t('ts.enableRemote')}
               </Button>
             ) : (
               <Button
@@ -566,7 +569,7 @@ export default function TailscalePage() {
                 disabled={updating}
                 onClick={() => setConfirmDisable(true)}
               >
-                关闭远程访问
+                {t('ts.disableRemote')}
               </Button>
             )}
             {enrolled && (
@@ -577,41 +580,41 @@ export default function TailscalePage() {
                 disabled={updating}
                 onClick={() => setConfirmLogout(true)}
               >
-                登出
+                {t('ts.signOut')}
               </Button>
             )}
           </div>
         </Card>
 
-        <Card title="登录" icon={<KeyRound size={17} />}>
+        <Card title={t('ts.loginCard')} icon={<KeyRound size={17} />}>
           {enrolled && !needsLogin ? (
             <div className="flex items-start gap-2 text-sm text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
               <div>
-                <div className="font-medium">已登录 Tailscale</div>
+                <div className="font-medium">{t('ts.signedIn')}</div>
                 <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  节点：{displayDnsName(status?.dns_name ?? null)}
+                  {t('ts.nodeInfo', { name: displayDnsName(status?.dns_name ?? null) })}
                   {ips.length ? ` · ${ips.join(', ')}` : ''}
                 </div>
               </div>
             </div>
           ) : !installed ? (
             <div className="text-sm text-slate-500 dark:text-slate-400">
-              先安装 Tailscale 二进制，然后再登录。
+              {t('ts.installFirst')}
             </div>
           ) : (
             <div className="space-y-4">
               <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-white/5 dark:text-slate-400">
-                启用远程访问前请确保 agent 已设置密码，否则 Tailscale 会把完整管理 API 暴露给整个 tailnet。
+                {t('ts.pwdWarn')}
               </div>
               {enrolled && (
                 <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-                  这台设备已登录但当前需要重新认证。auth key 登录会被拒绝；请使用下面的浏览器登录，或先登出再重新登录。
+                  {t('ts.reauthWarn')}
                 </div>
               )}
               <Field
                 label="Auth key"
-                hint="只在本次请求中使用，不会保存。可在 Tailscale 管理后台创建。"
+                hint={t('ts.authKeyHint')}
               >
                 <div className="flex gap-2">
                   <Input
@@ -628,13 +631,13 @@ export default function TailscalePage() {
                     disabled={!authKey.trim() || updating}
                     onClick={setup}
                   >
-                    登录
+                    {t('ts.signInBtn')}
                   </Button>
                 </div>
               </Field>
               <div className="border-t border-slate-100 pt-3 dark:border-white/5">
                 <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
-                  <Link2 size={15} /> 或使用浏览器登录
+                  <Link2 size={15} /> {t('ts.orBrowser')}
                 </div>
                 <Button
                   size="sm"
@@ -644,11 +647,11 @@ export default function TailscalePage() {
                   disabled={updating}
                   onClick={requestLoginUrl}
                 >
-                  生成登录链接
+                  {t('ts.genLink')}
                 </Button>
                 {loginPending && (
                   <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
-                    <Spinner text="等待登录链接…" />
+                    <Spinner text={t('ts.waitLink')} />
                   </div>
                 )}
                 {loginUrl && (
@@ -663,7 +666,7 @@ export default function TailscalePage() {
                     </a>
                     <div className="flex gap-2">
                       <Button size="sm" variant="ghost" icon={<Copy size={13} />} onClick={() => void copy(loginUrl)}>
-                        复制链接
+                        {t('ts.copyLink')}
                       </Button>
                       <Button
                         size="sm"
@@ -671,21 +674,21 @@ export default function TailscalePage() {
                         icon={<ExternalLink size={13} />}
                         onClick={() => window.open(loginUrl, '_blank', 'noopener,noreferrer')}
                       >
-                        打开
+                        {t('ts.open')}
                       </Button>
                     </div>
                   </div>
                 )}
               </div>
               <div className="text-xs text-slate-400">
-                还没有 auth key？
+                {t('ts.noKeyQ')}
                 <a
                   href="https://login.tailscale.com/admin/settings/keys"
                   target="_blank"
                   rel="noreferrer"
                   className="ml-1 text-brand-500 hover:underline"
                 >
-                  打开 Tailscale 密钥页面
+                  {t('ts.openKeysPage')}
                 </a>
               </div>
             </div>
@@ -694,22 +697,22 @@ export default function TailscalePage() {
       </div>
 
       {enrolled && (
-        <Card title="Tailscale 设置" icon={<Globe size={17} />}>
+        <Card title={t('ts.settingsCard')} icon={<Globe size={17} />}>
           <div className="grid gap-4 lg:grid-cols-2">
-            <Field label="Hostname" hint="1-63 个字母、数字或连字符">
+            <Field label="Hostname" hint={t('ts.hostHint')}>
               <Input value={hostname} onChange={(e) => setHostname(e.target.value)} />
             </Field>
-            <Field label="Advertise routes" hint="逗号分隔的 IPv4 CIDR；留空表示不宣告">
+            <Field label="Advertise routes" hint={t('ts.routesHint')}>
               <Input
                 value={routes}
                 onChange={(e) => setRoutes(e.target.value)}
                 placeholder="192.168.0.0/24, 10.0.0.0/8"
               />
             </Field>
-            <Field label="保持路由器唤醒" inline hint="启用 Tailscale 时创建 wakelock">
+            <Field label={t('ts.keepAwake')} inline hint={t('ts.keepAwakeHint')}>
               <Toggle checked={holdWake} onChange={setHoldWake} disabled={updating} />
             </Field>
-            <Field label="Tailscale SSH" inline hint="允许 tailnet 通过 Tailscale SSH 登录">
+            <Field label="Tailscale SSH" inline hint={t('ts.sshHint')}>
               <Toggle checked={ssh} onChange={setSsh} disabled={updating} />
             </Field>
           </div>
@@ -720,21 +723,21 @@ export default function TailscalePage() {
               disabled={updating}
               onClick={saveConfig}
             >
-              保存设置
+              {t('common.save')}
             </Button>
-            <span className="text-xs text-slate-400">当前宣告：{routeSummary}</span>
+            <span className="text-xs text-slate-400">{t('ts.curRoutes', { routes: routeSummary })}</span>
           </div>
         </Card>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="安装 / 升级" icon={<Download size={17} />}>
+        <Card title={t('ts.installUpdateBtn')} icon={<Download size={17} />}>
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <Badge tone={installed ? 'green' : 'slate'}>{installed ? '已安装' : '未安装'}</Badge>
-              {status?.client_version && <span>运行 {status.client_version}</span>}
-              {status?.pinned_version && <span>固定 {status.pinned_version}</span>}
-              {release && <Badge tone="brand">最新 {release.version}</Badge>}
+              <Badge tone={installed ? 'green' : 'slate'}>{installed ? t('common.installed') : t('common.notInstalled')}</Badge>
+              {status?.client_version && <span>{t('common.running')} {status.client_version}</span>}
+              {status?.pinned_version && <span>{t('ts.pinnedSub', { ver: status.pinned_version })}</span>}
+              {release && <Badge tone="brand">{release.version}</Badge>}
             </div>
             <div className="flex flex-wrap items-end gap-2">
               <Button
@@ -744,7 +747,7 @@ export default function TailscalePage() {
                 loading={releaseBusy}
                 onClick={checkRelease}
               >
-                检查最新版本
+                {t('ts.checkLatest')}
               </Button>
               {release && (
                 <Button
@@ -756,12 +759,12 @@ export default function TailscalePage() {
                     setUpdateSha(release.sha256)
                   }}
                 >
-                  填入最新版
+                  {t('ts.fillLatest')}
                 </Button>
               )}
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              <Field label="Version" hint="只填数字和点，例如 1.98.9">
+              <Field label="Version" hint={t('ts.verHint')}>
                 <Input
                   value={updateVersion}
                   onChange={(e) => setUpdateVersion(e.target.value)}
@@ -769,11 +772,11 @@ export default function TailscalePage() {
                   disabled={updating}
                 />
               </Field>
-              <Field label="SHA256" hint="来自 pkgs.tailscale.com 的 .tgz.sha256">
+              <Field label="SHA256" hint={t('ts.shaHint')}>
                 <Input
                   value={updateSha}
                   onChange={(e) => setUpdateSha(e.target.value)}
-                  placeholder="64 位十六进制"
+                  placeholder={t('ts.shaPh')}
                   className="font-mono text-[11px]"
                   disabled={updating}
                 />
@@ -785,11 +788,11 @@ export default function TailscalePage() {
               disabled={updating || !updateVersion || !updateSha}
               onClick={confirmInstallUpdate}
             >
-              {installed ? '安装 / 更新 Tailscale' : '安装 Tailscale'}
+              {installed ? t('ts.installUpdateBtn') : t('ts.installBtn')}
             </Button>
             {updating && (
               <div className="flex items-center gap-2 text-xs text-amber-500">
-                <Spinner text="正在下载/安装，可能需要几分钟…" />
+                <Spinner text={t('ts.dlInstalling')} />
               </div>
             )}
             {status?.last_update && (
@@ -800,7 +803,7 @@ export default function TailscalePage() {
                   ) : (
                     <XCircle size={14} className="text-red-500" />
                   )}
-                  上次更新 {status.last_update.version}
+                  {t('ts.lastUpdate', { ver: status.last_update.version })}
                   {status.last_update.finished_at ? ` · ${fmtTime(status.last_update.finished_at, true)}` : ''}
                 </div>
                 {status.last_update.error && (
@@ -809,30 +812,30 @@ export default function TailscalePage() {
               </div>
             )}
             <p className="text-xs text-slate-400">
-              更新会短暂重启 tailscaled；如果你正在通过 Tailscale 连接，会立即断开。
+              {t('ts.updateNote')}
             </p>
           </div>
         </Card>
 
-        <Card title="设备信息" icon={<Globe size={17} />}>
+        <Card title={t('ts.devInfoCard')} icon={<Globe size={17} />}>
           <dl className="divide-y divide-slate-100 dark:divide-white/5">
             <KV k="Backend" v={status?.backend_state ?? '--'} mono />
             <KV k="Hostname" v={status?.hostname ?? '--'} mono />
             <KV k="Advertise" v={routeSummary} mono />
-            <KV k="Tailscale SSH" v={status?.tailscale_ssh ? '已开启' : '已关闭'} />
-            <KV k="Wakelock" v={status?.wakelock_held ? '已持有' : status?.hold_wakelock ? '请求失败' : '未请求'} />
+            <KV k="Tailscale SSH" v={status?.tailscale_ssh ? t('common.enabled') : t('common.disabled')} />
+            <KV k="Wakelock" v={status?.wakelock_held ? t('ts.held') : status?.hold_wakelock ? t('ts.reqFailed') : t('ts.notReq')} />
             <KV k="Pinned version" v={status?.pinned_version || '--'} mono />
           </dl>
           {status?.state === 'pending_approval' && (
             <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-              这台设备正在等待 Tailscale 管理后台授权。
+              {t('ts.pendingApprovalMsg')}
               <a
                 href="https://login.tailscale.com/admin/machines"
                 target="_blank"
                 rel="noreferrer"
                 className="ml-1 underline"
               >
-                打开 Machines
+                {t('ts.openMachines')}
               </a>
             </div>
           )}
@@ -843,39 +846,36 @@ export default function TailscalePage() {
         open={confirmDisable}
         onClose={() => setConfirmDisable(false)}
         onConfirm={disable}
-        title="关闭 Tailscale 远程访问？"
-        confirmText="关闭"
+        title={t('ts.disableTitle')}
+        confirmText={t('common.disable')}
         danger
         loading={busy === 'disable'}
-        message="会停止 tailscaled 并断开所有 Tailscale 连接。如果你正在通过 Tailscale 访问本页面，当前连接会立即断开。"
+        message={t('ts.disableMsg')}
       />
 
       <ConfirmModal
         open={confirmLogout}
         onClose={() => setConfirmLogout(false)}
         onConfirm={logout}
-        title="登出 Tailscale？"
-        confirmText="登出"
+        title={t('ts.logoutTitle')}
+        confirmText={t('ts.signOut')}
         danger
         loading={busy === 'logout'}
-        message="会尝试使这台设备的节点 key 失效并关闭 Tailscale。如果 key 未能失效，页面会显示警告，你需要到 Tailscale 管理后台手动删除这台机器。"
+        message={t('ts.logoutMsg')}
       />
 
       <ConfirmModal
         open={confirmUpdate}
         onClose={() => setConfirmUpdate(false)}
         onConfirm={installUpdate}
-        title={installed ? '安装 / 更新 Tailscale？' : '安装 Tailscale？'}
-        confirmText={installed ? '开始更新' : '开始安装'}
+        title={installed ? t('ts.updateTitle') : t('ts.updateNewTitle')}
+        confirmText={installed ? t('ts.updateStart') : t('ts.installStart')}
         danger={enabled}
         loading={busy === 'update'}
         message={
           <div className="space-y-2">
-            <p>
-              将安装 Tailscale {updateVersion || '?'}（aarch64）。下载源为 pkgs.tailscale.com，
-              需要设备能访问互联网。
-            </p>
-            {enabled && <p>更新会重启 tailscaled；通过 Tailscale 连接会立即断开。</p>}
+            <p>{t('ts.updateBody', { ver: updateVersion || '?' })}</p>
+            {enabled && <p>{t('ts.updateWarn')}</p>}
           </div>
         }
       />

@@ -1,4 +1,6 @@
-/** 格式化工具 */
+/** Formatting utilities */
+
+import { tGlobal } from '../i18n'
 
 export function fmtBytes(bytes: number | null | undefined, digits = 1): string {
   if (bytes == null || isNaN(bytes)) return '--'
@@ -34,10 +36,14 @@ export function fmtUptime(secs: number | null | undefined): string {
   const d = Math.floor(secs / 86400)
   const h = Math.floor((secs % 86400) / 3600)
   const m = Math.floor((secs % 3600) / 60)
-  if (d > 0) return `${d} 天 ${h} 小时`
-  if (h > 0) return `${h} 小时 ${m} 分`
-  if (m > 0) return `${m} 分 ${Math.floor(secs % 60)} 秒`
-  return `${Math.floor(secs)} 秒`
+  const td = tGlobal('common.days')
+  const th = tGlobal('common.hours')
+  const tm = tGlobal('common.minutes')
+  const ts = tGlobal('common.seconds')
+  if (d > 0) return `${d}${td} ${h}${th}`
+  if (h > 0) return `${h}${th} ${m}${tm}`
+  if (m > 0) return `${m}${tm} ${Math.floor(secs % 60)}${ts}`
+  return `${Math.floor(secs)}${ts}`
 }
 
 /** unix 秒 → "HH:MM:SS" 或 "MM-DD HH:MM" */
@@ -65,12 +71,12 @@ export function fmtPercent(v: number | null | undefined, digits = 0): string {
 
 /** RSRP → 信号评级 */
 export function rsrpLevel(rsrp: number | null | undefined): { label: string; color: string } {
-  if (rsrp == null || isNaN(rsrp)) return { label: '未知', color: 'text-slate-400' }
-  if (rsrp >= -80) return { label: '极好', color: 'text-emerald-400' }
-  if (rsrp >= -90) return { label: '良好', color: 'text-green-400' }
-  if (rsrp >= -100) return { label: '一般', color: 'text-yellow-400' }
-  if (rsrp >= -110) return { label: '较差', color: 'text-orange-400' }
-  return { label: '极差', color: 'text-red-400' }
+  if (rsrp == null || isNaN(rsrp)) return { label: tGlobal('signal.level.unknown'), color: 'text-slate-400' }
+  if (rsrp >= -80) return { label: tGlobal('signal.level.great'), color: 'text-emerald-400' }
+  if (rsrp >= -90) return { label: tGlobal('signal.level.good'), color: 'text-green-400' }
+  if (rsrp >= -100) return { label: tGlobal('signal.level.fair'), color: 'text-yellow-400' }
+  if (rsrp >= -110) return { label: tGlobal('signal.level.poor'), color: 'text-orange-400' }
+  return { label: tGlobal('signal.level.bad'), color: 'text-red-400' }
 }
 
 /** 数字安全转换（API 经常返回字符串数字） */

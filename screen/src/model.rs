@@ -1,5 +1,7 @@
 //! What the screen shows, filled from zte-agent (or mock data in previews).
 
+use crate::i18n::{tr, Lang};
+
 /// How the battery is drawn in the status bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BatteryLook {
@@ -100,6 +102,7 @@ pub struct Status {
     /// Messages, newest first (read for the 短信 page while the screen is on).
     pub sms: Vec<Sms>,
     pub sms_loaded: bool,
+    pub lang: Lang,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -152,11 +155,17 @@ pub struct Net {
     pub freq: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CallState {
+    Incoming,
+    Active,
+    Outgoing,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Call {
     pub number: String,
-    /// "来电" ringing in, "呼出" dialling, "通话中" connected.
-    pub state: &'static str,
+    pub state: CallState,
     pub since: std::time::Instant,
 }
 
@@ -214,7 +223,7 @@ impl Status {
             unread_sms: 2,
             missed_calls: 1,
             paired_phones: 2,
-            remote_mode: "远程·转发".into(),
+            remote_mode: "relay".into(),
             wifi_uplink: true,
             uplink_mode: "repeater".into(),
             wifi_uplink_signal: -56,
@@ -277,6 +286,7 @@ impl Status {
             push_devices: 2,
             missed: vec![("138 0013 8000".into(), 0)],
             sms_loaded: true,
+            lang: Lang::EnUs,
             sms: vec![
                 Sms { id: 6, number: "10086".into(), text: "【中国移动】尊敬的客户，您本月套餐内国内流量已使用 80%，剩余 4.0GB。".into(), time: "11-12 09:12".into(), incoming: true, unread: true },
                 Sms { id: 5, number: "+61 412 345 678".into(), text: "马上到，大概十分钟".into(), time: "11-11 21:42".into(), incoming: false, unread: false },
@@ -288,17 +298,26 @@ impl Status {
     }
 }
 
-/// The three internet modes as shown everywhere (screen and app use the same words).
-pub fn mode_name(mode: &str) -> &'static str {
+/// The three internet modes as shown everywhere.
+pub fn mode_name(lang: Lang, mode: &str) -> &'static str {
     match mode {
-        "repeater" => "Wi-Fi 中继",
-        "client" => "连接 Wi-Fi",
-        _ => "热点",
+        "repeater" => tr(lang, "wifi.mode.repeater"),
+        "client" => tr(lang, "wifi.mode.client"),
+        _ => tr(lang, "wifi.mode.hotspot"),
     }
 }
 
-pub fn weekday_cn(d: u32) -> &'static str {
-    ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][(d % 7) as usize]
+pub fn weekday_name(lang: Lang, d: u32) -> &'static str {
+    let key = match d % 7 {
+        0 => "weekday.0",
+        1 => "weekday.1",
+        2 => "weekday.2",
+        3 => "weekday.3",
+        4 => "weekday.4",
+        5 => "weekday.5",
+        _ => "weekday.6",
+    };
+    tr(lang, key)
 }
 
 /// Speed in the unit the user picked: bits (Mbps) or bytes (MB/s).
@@ -337,15 +356,15 @@ pub fn bytes(b: f64) -> (String, &'static str) {
 }
 
 /// Signal quality word and colour key from RSRP/SINR.
-pub fn quality(rsrp: f32, sinr: f32) -> (&'static str, u8) {
+pub fn quality(lang: Lang, rsrp: f32, sinr: f32) -> (&'static str, u8) {
     if rsrp >= -90.0 && sinr >= 13.0 {
-        ("信号很好", 0)
+        (tr(lang, "quality.great"), 0)
     } else if rsrp >= -100.0 && sinr >= 5.0 {
-        ("信号良好", 1)
+        (tr(lang, "quality.good"), 1)
     } else if rsrp >= -110.0 {
-        ("信号较弱", 2)
+        (tr(lang, "quality.fair"), 2)
     } else {
-        ("信号很差", 3)
+        (tr(lang, "quality.poor"), 3)
     }
 }
 

@@ -20,6 +20,7 @@ import {
 import { api, requestRaw, uploadBinary } from '../lib/api'
 import { usePoll, usePolledData } from '../lib/hooks'
 import { fmtBytes, fmtTime, fmtUptime } from '../lib/format'
+import { useI18n } from '../i18n'
 import {
   Badge,
   Button,
@@ -109,6 +110,7 @@ const DEFAULT_VERSION = 'v1.19.32'
 const DEFAULT_SHA = '9dd862e28b46ff7d775f169cceebc28deccaa0a9e804237d421cd2571e0caba0'
 
 export default function MihomoPage() {
+  const { t } = useI18n()
   const statusPoll = usePolledData<StatusData>(() => api.get('/api/mihomo/status'), 5000)
   const capsPoll = usePolledData<Capabilities>(() => api.get('/api/mihomo/capabilities'), 30000)
   const proxiesPoll = usePolledData<ProxyData>(
@@ -200,9 +202,9 @@ export default function MihomoPage() {
     }
   }
 
-  const start = () => run('start', () => api.post('/api/mihomo/start'), 'mihomo 已启动')
-  const stop = () => run('stop', () => api.post('/api/mihomo/stop'), 'mihomo 已停止，网络已恢复')
-  const restart = () => run('restart', () => api.post('/api/mihomo/restart'), 'mihomo 已重启')
+  const start = () => run('start', () => api.post('/api/mihomo/start'), t('mihomo.started'))
+  const stop = () => run('stop', () => api.post('/api/mihomo/stop'), t('mihomo.stopped'))
+  const restart = () => run('restart', () => api.post('/api/mihomo/restart'), t('mihomo.restarted'))
 
   const updateSettings = async (patch: Record<string, unknown>, message: string) => {
     try {
@@ -210,20 +212,20 @@ export default function MihomoPage() {
       setSettings(data.settings)
       await statusPoll.refresh()
       toast.success(message)
-      if (data.needs_restart) toast.info('设置已保存；需要重启 mihomo 才会生效')
+      if (data.needs_restart) toast.info(t('mihomo.needRestart'))
     } catch (e: any) {
       toast.error(e.message)
     }
   }
 
   const toggleAutostart = (v: boolean) =>
-    updateSettings({ autostart: v }, v ? '已开启开机自启' : '已关闭开机自启')
+    updateSettings({ autostart: v }, v ? t('mihomo.autostartOn') : t('mihomo.autostartOff'))
 
   const applyTransparent = async () => {
     setConfirmTransparent(false)
     await updateSettings(
       { transparent: true, transparent_mode: settings?.transparent_mode ?? 'auto' },
-      '透明代理已启用；需要重启 mihomo 生效',
+      t('mihomo.transOn'),
     )
   }
 
@@ -231,19 +233,19 @@ export default function MihomoPage() {
     if (v) {
       setConfirmTransparent(true)
     } else {
-      void updateSettings({ transparent: false }, '透明代理已关闭；需要重启 mihomo 恢复网络')
+      void updateSettings({ transparent: false }, t('mihomo.transOff'))
     }
   }
 
   const setMode = (mode: string) =>
-    updateSettings({ transparent_mode: mode }, `已切换为 ${mode} 模式`)
+    updateSettings({ transparent_mode: mode }, t('mihomo.modeSwitched', { mode }))
 
   const selectProxy = async (group: string, name: string) => {
     if (!name) return
     setProxyBusy(group)
     try {
       await api.put('/api/mihomo/proxies', { group, name })
-      toast.success(`已切换到 ${name}`)
+      toast.success(t('mihomo.proxySwitched', { name }))
       await proxiesPoll.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -257,19 +259,19 @@ export default function MihomoPage() {
     run('safe', async () => {
       await api.post('/api/mihomo/safe-mode/clear')
       await refreshConfig()
-    }, '安全模式已清除')
+    }, t('mihomo.safeCleared'))
 
   const panic = () =>
     run('panic', async () => {
       await api.post('/api/mihomo/panic')
       setConfirmPanic(false)
-    }, '已停止 mihomo 并恢复网络，开机自启已关闭')
+    }, t('mihomo.panicOk'))
 
   const validateConfig = async () => {
     setConfigBusy('validate')
     try {
       const result = await requestRaw<any>('POST', '/api/mihomo/config/validate', configText, 'text/yaml')
-      toast.success(`配置有效（${result.mode ?? '当前模式'}）`)
+      toast.success(t('mihomo.cfgValid', { mode: result.mode ?? '--' }))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -283,9 +285,9 @@ export default function MihomoPage() {
       const result = await requestRaw<any>('PUT', '/api/mihomo/config', configText, 'text/yaml')
       if (restartAfter && status?.running) {
         await api.post('/api/mihomo/restart')
-        toast.success('配置已保存并重启 mihomo')
+        toast.success(t('mihomo.cfgSavedRestarted'))
       } else {
-        toast.success(result.needs_restart ? '配置已保存；重启 mihomo 后生效' : '配置已保存')
+        toast.success(result.needs_restart ? t('mihomo.cfgSavedNeedRestart') : t('mihomo.cfgSaved'))
       }
       await statusPoll.refresh()
       await refreshConfig()
@@ -300,7 +302,7 @@ export default function MihomoPage() {
     if (!file) return
     try {
       setConfigText(await file.text())
-      toast.info(`已载入 ${file.name}，尚未保存`)
+      toast.info(t('mihomo.cfgLoaded', { name: file.name }))
     } catch (e: any) {
       toast.error(e.message)
     }
@@ -318,14 +320,14 @@ export default function MihomoPage() {
 
   const uploadInstall = async () => {
     if (!installFile) {
-      toast.error('请先选择 mihomo 二进制（ELF 或 .gz）')
+      toast.error(t('mihomo.pickBin'))
       return
     }
     setBusy('install-upload')
     setUploadPct(0)
     try {
       const result = await uploadBinary<any>('/api/mihomo/install/upload', installFile, setUploadPct)
-      toast.success(`已安装 ${result.version ?? 'mihomo'}；重启 mihomo 后生效`)
+      toast.success(t('mihomo.binInstalled', { ver: result.version ?? 'mihomo' }))
       setInstallFile(null)
       await statusPoll.refresh()
       await refreshSettings()
@@ -343,14 +345,14 @@ export default function MihomoPage() {
         version: installVersion.trim(),
         sha256: installSha.trim(),
       })
-    }, 'mihomo 已下载并安装')
+    }, t('mihomo.downloadedOk'))
 
   const clearLogs = async () => {
     setLogsBusy(true)
     try {
       await api.post('/api/mihomo/logs/clear')
       setLogs('')
-      toast.success('日志已清空')
+      toast.success(t('mihomo.logsCleared'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -360,10 +362,10 @@ export default function MihomoPage() {
 
   const lanText = useMemo(() => {
     const list = status?.network?.lan_interfaces ?? caps?.lan_interfaces ?? []
-    return list.length ? list.join(', ') : '未检测到'
-  }, [status?.network?.lan_interfaces, caps?.lan_interfaces])
+    return list.length ? list.join(', ') : t('mihomo.notDetected')
+  }, [status?.network?.lan_interfaces, caps?.lan_interfaces, t])
 
-  if (statusPoll.loading && !status) return <Spinner text="加载 Mihomo 状态…" />
+  if (statusPoll.loading && !status) return <Spinner text={t('mihomo.loading')} />
   if (statusPoll.error && !status) {
     return <ErrorBox error={statusPoll.error} onRetry={statusPoll.refresh} />
   }
@@ -376,7 +378,7 @@ export default function MihomoPage() {
     <div className="space-y-4">
       <PageHeader
         title="Mihomo"
-        desc="代理配置 · 透明网关 · 进程管理"
+        desc={t('mihomo.desc')}
         extra={
           <Button
             variant="secondary"
@@ -389,7 +391,7 @@ export default function MihomoPage() {
               void refreshSettings()
             }}
           >
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       />
@@ -398,14 +400,14 @@ export default function MihomoPage() {
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/60 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <AlertTriangle size={18} className="shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium">安全模式已启用</div>
+            <div className="font-medium">{t('mihomo.safeTitle')}</div>
             <div className="text-xs opacity-80">
-              mihomo 不会自动启动。确认网络恢复后，再清除安全模式。
-              {status?.last_error ? ` 最近错误：${status.last_error}` : ''}
+              {t('mihomo.safeDesc')}
+              {status?.last_error ? t('mihomo.lastErr', { err: status.last_error }) : ''}
             </div>
           </div>
           <Button variant="secondary" size="sm" loading={busy === 'safe'} onClick={clearSafeMode}>
-            清除安全模式
+            {t('mihomo.clearSafe')}
           </Button>
         </div>
       )}
@@ -418,32 +420,32 @@ export default function MihomoPage() {
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="运行状态" icon={<Activity size={17} />}>
+        <Card title={t('mihomo.runtimeCard')} icon={<Activity size={17} />}>
           <div className="grid grid-cols-2 gap-4">
             <Stat
-              label="进程"
-              value={running ? '运行中' : installed ? '已停止' : '未安装'}
-              sub={status?.version ?? '尚未安装 mihomo'}
+              label={t('mihomo.process')}
+              value={running ? t('common.running') : installed ? t('common.stopped') : t('common.notInstalled')}
+              sub={status?.version ?? t('mihomo.notInstSub')}
               tone={running ? 'green' : installed ? 'yellow' : 'default'}
               icon={<Shield size={18} />}
             />
             <Stat
-              label="实际模式"
+              label={t('mihomo.effMode')}
               value={status?.effective_mode ?? '--'}
-              sub={`请求：${status?.requested_mode ?? '--'}`}
+              sub={t('mihomo.reqMode', { mode: status?.requested_mode ?? '--' })}
               tone={status?.effective_mode === 'tun' ? 'green' : status?.effective_mode === 'redirect' ? 'yellow' : 'default'}
               icon={<Waypoints size={18} />}
             />
           </div>
           <dl className="mt-3 divide-y divide-slate-100 dark:divide-white/5">
             <KV k="PID" v={status?.pid ?? '--'} mono />
-            <KV k="运行时间" v={running ? fmtUptime(status?.uptime_secs) : '--'} />
-            <KV k="内存" v={status?.memory_kb ? fmtBytes(status.memory_kb * 1024) : '--'} />
+            <KV k={t('dash.uptime')} v={running ? fmtUptime(status?.uptime_secs) : '--'} />
+            <KV k={t('dash.memory')} v={status?.memory_kb ? fmtBytes(status.memory_kb * 1024) : '--'} />
             <KV
-              k="控制器"
+              k={t('mihomo.controller')}
               v={
                 <Badge tone={status?.controller?.reachable ? 'green' : 'slate'}>
-                  {status?.controller?.address ?? '--'} · {status?.controller?.reachable ? '可达' : '不可达'}
+                  {status?.controller?.address ?? '--'} · {status?.controller?.reachable ? t('mihomo.reachable') : t('mihomo.unreachable')}
                 </Badge>
               }
             />
@@ -455,7 +457,7 @@ export default function MihomoPage() {
               disabled={!installed || running || safeMode}
               onClick={start}
             >
-              启动
+              {t('common.start')}
             </Button>
             <Button
               variant="secondary"
@@ -464,7 +466,7 @@ export default function MihomoPage() {
               disabled={!running}
               onClick={stop}
             >
-              停止
+              {t('common.stop')}
             </Button>
             <Button
               variant="secondary"
@@ -473,7 +475,7 @@ export default function MihomoPage() {
               disabled={!installed}
               onClick={restart}
             >
-              重启
+              {t('common.restart')}
             </Button>
             <Button
               variant="danger"
@@ -481,56 +483,56 @@ export default function MihomoPage() {
               loading={busy === 'panic'}
               onClick={() => setConfirmPanic(true)}
             >
-              紧急恢复网络
+              {t('mihomo.panicBtn')}
             </Button>
           </div>
         </Card>
 
-        <Card title="透明代理" icon={<Waypoints size={17} />}>
+        <Card title={t('mihomo.transCard')} icon={<Waypoints size={17} />}>
           <div className="space-y-3">
-            <Field label="透明代理" inline hint="修改路由/防火墙/DNS；默认关闭">
+            <Field label={t('mihomo.transLabel')} inline hint={t('mihomo.transHint')}>
               <Toggle
                 checked={!!settings?.transparent}
                 onChange={toggleTransparent}
                 disabled={!installed}
               />
             </Field>
-            <Field label="接管方式" hint="auto 会优先 TUN，失败回退 REDIRECT">
+            <Field label={t('mihomo.takeover')} hint={t('mihomo.takeoverHint')}>
               <Select
                 value={settings?.transparent_mode ?? 'auto'}
                 onChange={(e) => void setMode(e.target.value)}
                 disabled={!installed}
               >
-                <option value="auto">auto（TUN 优先，失败回退）</option>
-                <option value="tun">仅 TUN</option>
-                <option value="redirect">仅 REDIRECT</option>
+                <option value="auto">{t('mihomo.optAuto')}</option>
+                <option value="tun">{t('mihomo.optTun')}</option>
+                <option value="redirect">{t('mihomo.optRedirect')}</option>
               </Select>
             </Field>
-            <Field label="REDIRECT 下阻断 QUIC" inline hint="避免 UDP/443 绕过代理">
+            <Field label={t('mihomo.blockQuic')} inline hint={t('mihomo.blockQuicHint')}>
               <Toggle
                 checked={!!settings?.block_quic}
-                onChange={(v) => void updateSettings({ block_quic: v }, v ? '已开启 QUIC 阻断' : '已关闭 QUIC 阻断')}
+                onChange={(v) => void updateSettings({ block_quic: v }, v ? t('mihomo.quicOn') : t('mihomo.quicOff'))}
                 disabled={!installed}
               />
             </Field>
-            <Field label="REDIRECT 下阻断 IPv6" inline hint="默认直连；开启后可能影响局域网 IPv6">
+            <Field label={t('mihomo.blockIpv6')} inline hint={t('mihomo.blockIpv6Hint')}>
               <Toggle
                 checked={!!settings?.block_ipv6}
-                onChange={(v) => void updateSettings({ block_ipv6: v }, v ? '已开启 IPv6 阻断' : '已关闭 IPv6 阻断')}
+                onChange={(v) => void updateSettings({ block_ipv6: v }, v ? t('mihomo.ipv6On') : t('mihomo.ipv6Off'))}
                 disabled={!installed}
               />
             </Field>
             <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-white/5 dark:text-slate-400">
-              LAN 接口：{lanText}
+              {t('mihomo.lanNote1', { ifs: lanText })}
               <br />
-              TUN 代理 LAN + 路由器自身流量；REDIRECT 只代理 LAN IPv4 TCP。
+              {t('mihomo.lanNote2')}
             </div>
           </div>
         </Card>
       </div>
 
       <Card
-        title="代理组 / 节点"
+        title={t('mihomo.groupsCard')}
         icon={<Waypoints size={17} />}
         extra={
           <Button
@@ -541,21 +543,21 @@ export default function MihomoPage() {
             disabled={!running}
             onClick={() => void proxiesPoll.refresh()}
           >
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       >
         {!running ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            启动 mihomo 后可以在这里切换代理组的节点。
+            {t('mihomo.startToPick')}
           </p>
         ) : proxiesPoll.loading && !proxyData ? (
-          <Spinner text="加载代理组…" />
+          <Spinner text={t('mihomo.loadingGroups')} />
         ) : proxiesPoll.error ? (
           <ErrorBox error={proxiesPoll.error} onRetry={() => void proxiesPoll.refresh()} />
         ) : !proxyData?.groups?.length ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            当前配置没有代理组。请在 YAML 中添加 <code>proxy-groups</code>（例如 <code>type: select</code>）。
+            {t('mihomo.noGroups')}
           </p>
         ) : (
           <div className="space-y-3">
@@ -574,7 +576,7 @@ export default function MihomoPage() {
                       {group.name}
                     </span>
                     <Badge tone={group.selectable ? 'brand' : 'slate'}>{group.type || 'unknown'}</Badge>
-                    <span className="text-xs text-slate-400">{group.all.length} 个节点</span>
+                    <span className="text-xs text-slate-400">{t('mihomo.nodeCount', { n: group.all.length })}</span>
                   </div>
                   {group.selectable ? (
                     <Select
@@ -582,7 +584,7 @@ export default function MihomoPage() {
                       onChange={(e) => void selectProxy(group.name, e.target.value)}
                       disabled={proxyBusy === group.name}
                     >
-                      <option value="">-- 选择节点 --</option>
+                      <option value="">{t('mihomo.pickNode')}</option>
                       {options.map((name) => (
                         <option key={name} value={name}>
                           {name}
@@ -591,7 +593,7 @@ export default function MihomoPage() {
                     </Select>
                   ) : (
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      当前：{group.now || '--'}（该组类型不支持手动切换）
+                      {t('mihomo.currentNode', { now: group.now || '--' })}
                     </div>
                   )}
                 </div>
@@ -602,14 +604,14 @@ export default function MihomoPage() {
       </Card>
 
       <Card
-        title="Mihomo 配置"
+        title={t('mihomo.cfgCard')}
         icon={<FileCode2 size={17} />}
         extra={
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <span>{configMeta?.path ?? '/data/mihomo/config.yaml'}</span>
             {configMeta?.modified_at && <span>· {fmtTime(configMeta.modified_at, true)}</span>}
             <Badge tone={configMeta?.valid ? 'green' : 'yellow'}>
-              {configMeta?.valid ? '已校验' : '未校验'}
+              {configMeta?.valid ? t('mihomo.validated') : t('mihomo.unvalidated')}
             </Badge>
           </div>
         }
@@ -624,7 +626,7 @@ export default function MihomoPage() {
               disabled={!installed || !configLoaded}
               onClick={validateConfig}
             >
-              校验
+              {t('mihomo.validateBtn')}
             </Button>
             <Button
               size="sm"
@@ -633,7 +635,7 @@ export default function MihomoPage() {
               disabled={!installed || !configLoaded}
               onClick={() => saveConfig(false)}
             >
-              保存
+              {t('common.save')}
             </Button>
             <Button
               size="sm"
@@ -643,10 +645,10 @@ export default function MihomoPage() {
               disabled={!installed || !configLoaded}
               onClick={() => saveConfig(true)}
             >
-              保存并重启
+              {t('mihomo.saveRestartBtn')}
             </Button>
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-200/80 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-300/80 dark:bg-white/10 dark:text-slate-200">
-              <Upload size={13} /> 载入文件
+              <Upload size={13} /> {t('mihomo.loadFile')}
               <input
                 type="file"
                 accept=".yaml,.yml,text/yaml"
@@ -655,16 +657,16 @@ export default function MihomoPage() {
               />
             </label>
             <Button size="sm" variant="ghost" icon={<Download size={14} />} onClick={downloadConfig}>
-              下载
+              {t('common.download')}
             </Button>
             {configMeta?.effective && (
               <span className="text-xs text-slate-400">
-                端口 mixed {configMeta.effective.mixed_port} · redir {configMeta.effective.redir_port} · dns {configMeta.effective.dns_port}
+                mixed {configMeta.effective.mixed_port} · redir {configMeta.effective.redir_port} · dns {configMeta.effective.dns_port}
               </span>
             )}
           </div>
           {!configLoaded ? (
-            <Spinner text="加载配置…" />
+            <Spinner text={t('mihomo.loadingCfg')} />
           ) : (
             <textarea
               value={configText}
@@ -677,20 +679,20 @@ export default function MihomoPage() {
             />
           )}
           <p className="text-xs text-slate-400">
-            原始配置保存在 <code>/data/mihomo/config.yaml</code>；透明模式会生成运行时副本，不会修改你的 YAML。
+            {t('mihomo.cfgFoot')}
           </p>
         </div>
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="安装 / 升级" icon={<Download size={17} />}>
+        <Card title={t('mihomo.installCard')} icon={<Download size={17} />}>
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <Badge tone={installed ? 'green' : 'slate'}>{installed ? '已安装' : '未安装'}</Badge>
-              {status?.version && <span>版本 {status.version}</span>}
+              <Badge tone={installed ? 'green' : 'slate'}>{installed ? t('common.installed') : t('common.notInstalled')}</Badge>
+              {status?.version && <span>{t('mihomo.ver', { ver: status.version })}</span>}
               {status?.binary_size && <span>{fmtBytes(status.binary_size)}</span>}
             </div>
-            <Field label="上传二进制" hint="支持 aarch64 ELF 或 .gz；上限 150 MiB">
+            <Field label={t('mihomo.uploadBin')} hint={t('mihomo.uploadBinHint')}>
               <input
                 type="file"
                 accept=".gz,application/octet-stream"
@@ -706,10 +708,10 @@ export default function MihomoPage() {
               disabled={!installFile}
               onClick={uploadInstall}
             >
-              上传并安装
+              {t('mihomo.uploadInstall')}
             </Button>
             <div className="border-t border-slate-100 pt-3 dark:border-white/5">
-              <Field label="在线下载" hint="默认固定 v1.19.32；自定义版本需要提供 .gz SHA256">
+              <Field label={t('mihomo.onlineDl')} hint={t('mihomo.onlineDlHint')}>
                 <div className="flex gap-2">
                   <Input
                     value={installVersion}
@@ -728,7 +730,7 @@ export default function MihomoPage() {
                     loading={busy === 'install-download'}
                     onClick={downloadInstall}
                   >
-                    下载
+                    {t('common.download')}
                   </Button>
                 </div>
               </Field>
@@ -736,17 +738,17 @@ export default function MihomoPage() {
                 className="mt-2 font-mono text-[11px]"
                 value={installSha}
                 onChange={(e) => setInstallSha(e.target.value)}
-                placeholder=".gz SHA256（固定版本可留空）"
+                placeholder={t('mihomo.shaPh')}
               />
             </div>
             <p className="text-xs text-slate-400">
-              新二进制安装后需要重启 mihomo 才会生效；旧版本保留为 <code>mihomo.prev</code>。
+              {t('mihomo.installNote')}
             </p>
           </div>
         </Card>
 
         <Card
-          title="能力探测"
+          title={t('mihomo.capsCard')}
           icon={<CheckCircle2 size={17} />}
           extra={
             <Button
@@ -756,16 +758,16 @@ export default function MihomoPage() {
               loading={capsBusy}
               onClick={() => void refreshCaps()}
             >
-              重新探测
+              {t('mihomo.reprobe')}
             </Button>
           }
         >
           <dl className="divide-y divide-slate-100 dark:divide-white/5">
-            <KV k="TUN" v={<Badge tone={caps?.tun?.available ? 'green' : 'red'}>{caps?.tun?.available ? '可用' : '不可用'}</Badge>} />
-            <KV k="iptables" v={<Badge tone={caps?.iptables?.available ? 'green' : 'red'}>{caps?.iptables?.detail || (caps?.iptables?.available ? '可用' : '不可用')}</Badge>} />
-            <KV k="nftables" v={<Badge tone={caps?.nftables?.available ? 'green' : 'slate'}>{caps?.nftables?.available ? '可用' : '未检测到'}</Badge>} />
-            <KV k="dnsmasq" v={<Badge tone={caps?.dnsmasq?.available ? 'green' : 'red'}>{caps?.dnsmasq?.available ? '运行中' : '不可用'}</Badge>} />
-            <KV k="LAN 接口" v={lanText} mono />
+            <KV k="TUN" v={<Badge tone={caps?.tun?.available ? 'green' : 'red'}>{caps?.tun?.available ? t('common.available') : t('common.unavailable')}</Badge>} />
+            <KV k="iptables" v={<Badge tone={caps?.iptables?.available ? 'green' : 'red'}>{caps?.iptables?.detail || (caps?.iptables?.available ? t('common.available') : t('common.unavailable'))}</Badge>} />
+            <KV k="nftables" v={<Badge tone={caps?.nftables?.available ? 'green' : 'slate'}>{caps?.nftables?.available ? t('common.available') : t('mihomo.notDetected')}</Badge>} />
+            <KV k="dnsmasq" v={<Badge tone={caps?.dnsmasq?.available ? 'green' : 'red'}>{caps?.dnsmasq?.available ? t('common.running') : t('common.unavailable')}</Badge>} />
+            <KV k="LAN" v={lanText} mono />
           </dl>
           {caps && !caps.tun.available && (
             <p className="mt-3 text-xs text-amber-500">{caps.tun.detail}</p>
@@ -774,12 +776,12 @@ export default function MihomoPage() {
       </div>
 
       <Card
-        title="日志"
+        title={t('mihomo.logsCard')}
         icon={<Terminal size={17} />}
         extra={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={() => void refreshLogs()}>
-              刷新
+              {t('common.refresh')}
             </Button>
             <Button
               size="sm"
@@ -788,13 +790,13 @@ export default function MihomoPage() {
               loading={logsBusy}
               onClick={clearLogs}
             >
-              清空
+              {t('common.clear')}
             </Button>
           </div>
         }
       >
         <pre className="max-h-80 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
-          {logs || '暂无日志'}
+          {logs || t('mihomo.noLogs')}
         </pre>
       </Card>
 
@@ -802,14 +804,14 @@ export default function MihomoPage() {
         open={confirmTransparent}
         onClose={() => setConfirmTransparent(false)}
         onConfirm={applyTransparent}
-        title="启用透明代理？"
-        confirmText="我了解风险，启用"
+        title={t('mihomo.transModalTitle')}
+        confirmText={t('mihomo.transModalOk')}
         danger
         message={
           <div className="space-y-2">
-            <p>透明代理会修改路由、防火墙和 DNS，可能导致 LAN 断网。</p>
-            <p>默认不会开机自启；失联时可以运行 <code>/data/mihomo/panic.sh</code> 或重启设备。</p>
-            <p>请确认你已知晓如何通过 SSH/ADB 恢复。</p>
+            <p>{t('mihomo.transModalP1')}</p>
+            <p>{t('mihomo.transModalP2')}</p>
+            <p>{t('mihomo.transModalP3')}</p>
           </div>
         }
       />
@@ -818,11 +820,11 @@ export default function MihomoPage() {
         open={confirmPanic}
         onClose={() => setConfirmPanic(false)}
         onConfirm={panic}
-        title="紧急恢复网络？"
-        confirmText="停止并恢复"
+        title={t('mihomo.panicTitle')}
+        confirmText={t('mihomo.panicOkBtn')}
         danger
         loading={busy === 'panic'}
-        message="将立即停止 mihomo、清理路由/防火墙/DNS，并关闭开机自启、进入安全模式。"
+        message={t('mihomo.panicMsg')}
       />
     </div>
   )

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::adb::Adb;
-use crate::ui;
+use crate::{i18n, ui};
 
 pub(crate) fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -37,9 +37,11 @@ pub(crate) fn stamp() -> String {
 fn out_dir(given: Option<&str>, kind: &str) -> Result<PathBuf, String> {
     let dir = match given {
         Some(d) => PathBuf::from(d),
-        None => home().join("OpenU60-备份").join(format!("{}-{kind}", stamp())),
+        None => home().join(i18n::t("backup.dirDefault")).join(format!("{}-{kind}", stamp())),
     };
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建文件夹 {}：{e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| {
+        i18n::tr("backup.mkdirFail", &[("dir", &dir.display().to_string()), ("err", &e.to_string())])
+    })?;
     // The backup holds the agent password and keys: owner-only on macOS/Linux
     // (on Windows the user profile is already private).
     #[cfg(unix)]
@@ -51,10 +53,12 @@ fn out_dir(given: Option<&str>, kind: &str) -> Result<PathBuf, String> {
 }
 
 fn save_stream(a: &Adb, cmd: &str, path: &Path) -> Result<u64, String> {
-    let mut f = File::create(path).map_err(|e| format!("无法写入 {}：{e}", path.display()))?;
+    let mut f = File::create(path).map_err(|e| {
+        i18n::tr("backup.writeFail", &[("path", &path.display().to_string()), ("err", &e.to_string())])
+    })?;
     let mut n = 0;
     a.exec_out(cmd, |r| {
-        n = std::io::copy(r, &mut f).map_err(|e| format!("读取失败：{e}"))?;
+        n = std::io::copy(r, &mut f).map_err(|e| i18n::tr("backup.readFail", &[("err", &e.to_string())]))?;
         Ok(())
     })?;
     Ok(n)
@@ -62,20 +66,20 @@ fn save_stream(a: &Adb, cmd: &str, path: &Path) -> Result<u64, String> {
 
 fn common(a: &Adb, dir: &Path, total: usize) -> Result<(), String> {
     crate::push_helper(a)?;
-    ui::step(1, total, "读取设备信息和分区表");
+    ui::step(1, total, &i18n::t("backup.step1"));
     fs::write(dir.join("identity.txt"), a.helper("identity").stdout).map_err(|e| e.to_string())?;
-    ui::step(2, total, "导出全部系统配置");
+    ui::step(2, total, &i18n::t("backup.step2"));
     let uci = a.shell("uci export");
     if uci.stdout.len() < 100 {
-        return Err("导出配置失败".into());
+        return Err(i18n::t("backup.uciFail"));
     }
     fs::write(dir.join("uci-export-all.txt"), uci.stdout).map_err(|e| e.to_string())?;
-    ui::step(3, total, "打包 /etc 持久分区");
+    ui::step(3, total, &i18n::t("backup.step3"));
     let n = save_stream(a, "tar -C /zteoverlay -cf - . 2>/dev/null", &dir.join("zteoverlay.tar"))?;
     if n < 10_240 {
-        return Err("打包持久分区失败".into());
+        return Err(i18n::t("backup.overlayFail"));
     }
-    ui::step(4, total, "打包 OpenU60 数据");
+    ui::step(4, total, &i18n::t("backup.step4"));
     save_stream(
         a,
         "cd /data && tar -cf - openu60 local/tmp/*.sh local/tmp/*.json zte-agent-push.json zte-agent-apns.json apns.p8 2>/dev/null",
@@ -85,9 +89,9 @@ fn common(a: &Adb, dir: &Path, total: usize) -> Result<(), String> {
 }
 
 pub fn config(a: &Adb, given: Option<&str>) -> Result<(), String> {
-    let dir = out_dir(given, "配置")?;
+    let dir = out_dir(given, &i18n::t("backup.kindConfig"))?;
     common(a, &dir, 4)?;
-    ui::ok(&format!("配置备份已保存到：{}", dir.display()));
+    ui::ok(&i18n::tr("backup.configOk", &[("dir", &dir.display().to_string())]));
     Ok(())
 }
 
@@ -96,7 +100,7 @@ const DEVICES: [&str; 3] = ["mmcblk0boot0", "mmcblk0boot1", "mmcblk0"];
 
 fn dev_size(a: &Adb, dev: &str) -> Result<u64, String> {
     let s = a.shell(&format!("cat /sys/block/{dev}/size")).stdout;
-    s.trim().parse::<u64>().map(|n| n * 512).map_err(|_| format!("读不到 {dev} 的大小"))
+    s.trim().parse::<u64>().map(|n| n * 512).map_err(|_| i18n::tr("backup.devSizeFail", &[("dev", dev)]))
 }
 
 /// Reads one block device in 256 MB chunks: the router gzips each chunk on the fly (much of
@@ -107,7 +111,9 @@ fn dump(a: &Adb, dev: &str, img: &Path, base: u64, grand: u64, started: Instant,
     let chunk = CHUNK_MB * 1024 * 1024;
     let per = CHUNK_MB / 4; // 4 MB blocks per chunk
     let chunks = size.div_ceil(chunk);
-    let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(img).map_err(|e| format!("无法写入 {}：{e}", img.display()))?;
+    let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(img).map_err(|e| {
+        i18n::tr("backup.writeFail", &[("path", &img.display().to_string()), ("err", &e.to_string())])
+    })?;
     let mut whole = Md5::new();
     for i in 0..chunks {
         let dd = format!("dd if=/dev/{dev} bs=4M skip={} count={per} 2>/dev/null", i * per);
@@ -117,9 +123,9 @@ fn dump(a: &Adb, dev: &str, img: &Path, base: u64, grand: u64, started: Instant,
             let want = a.shell(&format!("{dd} | md5sum")).stdout.split_whitespace().next().unwrap_or("").to_string();
             if want.len() != 32 {
                 if !a.connected() {
-                    return Err("USB 连接断开了，请插好线后重新备份".into());
+                    return Err(i18n::t("backup.usbDropped"));
                 }
-                return Err(format!("读取 {dev} 失败，请插好线后重新备份"));
+                return Err(i18n::tr("backup.devReadFail", &[("dev", dev)]));
             }
             f.seek(SeekFrom::Start(i * chunk)).map_err(|e| e.to_string())?;
             let mut part = Md5::new();
@@ -129,11 +135,11 @@ fn dump(a: &Adb, dev: &str, img: &Path, base: u64, grand: u64, started: Instant,
                 let mut gz = flate2::read::GzDecoder::new(r);
                 let mut buf = vec![0u8; 1 << 20];
                 loop {
-                    let n = gz.read(&mut buf).map_err(|e| format!("传输出错：{e}"))?;
+                    let n = gz.read(&mut buf).map_err(|e| i18n::tr("backup.streamErr", &[("err", &e.to_string())]))?;
                     if n == 0 {
                         break;
                     }
-                    f.write_all(&buf[..n]).map_err(|e| format!("写入失败（磁盘满了？）：{e}"))?;
+                    f.write_all(&buf[..n]).map_err(|e| i18n::tr("backup.diskFull", &[("err", &e.to_string())]))?;
                     part.update(&buf[..n]);
                     attempt.update(&buf[..n]);
                     written += n as u64;
@@ -151,27 +157,27 @@ fn dump(a: &Adb, dev: &str, img: &Path, base: u64, grand: u64, started: Instant,
             if tries >= 3 {
                 // The router keeps running while it is read, so a block it is busy writing
                 // (logs, the SMS database) can change between the two reads.
-                println!("\n    注意：{dev} 第 {} 块在读取时一直在被路由器写入，已保存最后一次读到的内容", i + 1);
+                println!("{}", i18n::tr("backup.chunkBusy", &[("dev", dev), ("chunk", &(i + 1).to_string())]));
                 whole = attempt;
                 writeln!(manifest, "{dev} {i} changed-during-read:{got}").map_err(|e| e.to_string())?;
                 break;
             }
-            println!("\n    {dev} 第 {} 块校验不一致（路由器正在写入），重新读取（第 {tries} 次）", i + 1);
+            println!("{}", i18n::tr("backup.chunkRetry", &[("dev", dev), ("chunk", &(i + 1).to_string()), ("tries", &tries.to_string())]));
         }
     }
     f.set_len(size).map_err(|e| e.to_string())?;
     let have = fs::metadata(img).map(|m| m.len()).unwrap_or(0);
     if have != size {
-        return Err(format!("{dev} 镜像大小不对（{have} / {size} 字节）"));
+        return Err(i18n::tr("backup.sizeMismatch", &[("dev", dev), ("have", &have.to_string()), ("size", &size.to_string())]));
     }
     Ok(hex::encode(whole.finalize()))
 }
 
 pub fn full(a: &Adb, given: Option<&str>) -> Result<(), String> {
-    let dir = out_dir(given, "完整")?;
-    ui::info(&format!("保存到：{}（需要约 8 GB 空间）", dir.display()));
+    let dir = out_dir(given, &i18n::t("backup.kindFull"))?;
+    ui::info(&i18n::tr("backup.fullSaveTo", &[("dir", &dir.display().to_string())]));
     common(a, &dir, 6)?;
-    ui::step(5, 6, "读取整块存储芯片（约 7.6 GB，分块校验）");
+    ui::step(5, 6, &i18n::t("backup.step5"));
     let mut grand = 0;
     for dev in DEVICES {
         grand += dev_size(a, dev)?;
@@ -182,15 +188,15 @@ pub fn full(a: &Adb, given: Option<&str>) -> Result<(), String> {
     let mut base = 0;
     let mut sums = String::new();
     for dev in DEVICES {
-        println!("\n    正在读取 /dev/{dev}");
+        println!("{}", i18n::tr("backup.readingDev", &[("dev", dev)]));
         let img = dir.join(format!("{dev}.img"));
         let md5 = dump(a, dev, &img, base, grand, started, &mut manifest)?;
         sums.push_str(&format!("{md5}  {dev}.img\n"));
         base += fs::metadata(&img).map(|m| m.len()).unwrap_or(0);
     }
     println!();
-    ui::step(6, 6, "写入整体校验值");
+    ui::step(6, 6, &i18n::t("backup.step6"));
     fs::write(dir.join("image-md5.txt"), sums).map_err(|e| e.to_string())?;
-    ui::ok(&format!("完整备份完成，每一块都已校验：{}", dir.display()));
+    ui::ok(&i18n::tr("backup.fullOk", &[("dir", &dir.display().to_string())]));
     Ok(())
 }

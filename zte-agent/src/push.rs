@@ -501,19 +501,30 @@ impl PushService {
     }
 
     /// Language and token of every device that wants `kind`, for alerts the router writes.
-    fn alert_targets_lang(&self, kind: Kind) -> Vec<(String, String, bool)> {
+    fn alert_targets_lang(&self, kind: Kind) -> Vec<(String, String, crate::i18n::Lang)> {
+        let fallback = crate::i18n::current();
         let t = self.tokens.lock().unwrap();
         t.devices
             .iter()
             .filter(|d| d.prefs.allows(kind))
-            .filter_map(|d| d.alert_token.clone().map(|tok| (d.id.clone(), tok, d.prefs.lang.starts_with("en"))))
+            .filter_map(|d| {
+                d.alert_token.clone().map(|tok| {
+                    let lang = if d.prefs.lang.trim().is_empty() {
+                        fallback
+                    } else {
+                        crate::i18n::Lang::from_str_or_default(&d.prefs.lang)
+                    };
+                    (d.id.clone(), tok, lang)
+                })
+            })
             .collect()
     }
 
     /// A router-written notification (device status, missed call), in each device's language.
-    pub fn notify_device(&self, kind: Kind, zh: (&str, &str), en: (&str, &str), collapse: &str) {
-        for (device, token, english) in self.alert_targets_lang(kind) {
-            let (title, body) = if english { en } else { zh };
+    pub fn notify_device_key(&self, kind: Kind, title_key: &str, body_key: Option<&str>, args: &[(&str, &str)], collapse: &str) {
+        for (device, token, lang) in self.alert_targets_lang(kind) {
+            let title = crate::i18n::tr_args(lang, title_key, args);
+            let body = body_key.map(|k| crate::i18n::tr_args(lang, k, args)).unwrap_or_default();
             let payload = json!({
                 "aps": {"alert": {"title": title, "body": body}, "sound": "default", "thread-id": "openu60-device"},
                 "kind": "device",
@@ -527,15 +538,21 @@ impl PushService {
     /// Alert tokens (with their APNs environment) of devices that want to hear when the router
     /// goes offline: the gateway sends that one, since an offline router cannot.
     pub fn offline_watchers(&self) -> Vec<Value> {
+        let fallback = crate::i18n::current();
         let t = self.tokens.lock().unwrap();
         t.devices
             .iter()
             .filter(|d| d.prefs.offline)
             .filter_map(|d| {
+                let lang = if d.prefs.lang.trim().is_empty() {
+                    fallback
+                } else {
+                    crate::i18n::Lang::from_str_or_default(&d.prefs.lang)
+                };
                 d.alert_token.as_ref().map(|tok| json!({
                     "token": tok,
                     "env": if d.sandbox == Some(true) { "sandbox" } else { "production" },
-                    "lang": if d.prefs.lang.starts_with("en") { "en" } else { "zh" },
+                    "lang": lang.short(),
                 }))
             })
             .collect()
@@ -679,11 +696,21 @@ impl PushService {
 
     /// POST /api/push/test — sends a visible alert to the registered phone.
     pub fn test(&self) -> (u16, Value) {
-        if self.alert_targets(Kind::Any).is_empty() {
+        let targets = self.alert_targets_lang(Kind::Any);
+        if targets.is_empty() {
             return (409, json!({"ok": false, "error": "no alert token registered"}));
         }
-        let payload = json!({"aps": {"alert": {"title": "OpenU60", "body": "Push notifications are working."}, "sound": "default"}, "kind": "test"});
-        match self.alert_all(Kind::Any, &payload, Some("openu60-test")) {
+        let mut error = None;
+        for (device, token, lang) in targets {
+            let title = crate::i18n::tr(lang, "push.test.title");
+            let body = crate::i18n::tr(lang, "push.test.body");
+            let payload = json!({"aps": {"alert": {"title": title, "body": body}, "sound": "default"}, "kind": "test"});
+            match self.deliver(&device, &token, "alert", None, 10, &payload, Some("openu60-test")) {
+                Outcome::Accepted => {}
+                Outcome::Retry(e) | Outcome::Rejected(e) => error = Some(e),
+            }
+        }
+        match error {
             None => (200, json!({"ok": true, "data": {"status": "sent"}})),
             Some(e) => (502, json!({"ok": false, "error": e})),
         }

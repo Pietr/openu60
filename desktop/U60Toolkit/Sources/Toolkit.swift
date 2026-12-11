@@ -7,6 +7,7 @@ import Observation
 @Observable
 @MainActor
 final class Toolkit {
+    var lang: AppLang = AppLang.resolve(UserDefaults.standard.string(forKey: "openu60_lang"))
     var adbPath: String?
     var status: [String: String] = [:]
     var isRunning = false
@@ -36,10 +37,9 @@ final class Toolkit {
         return Double(progressTotal - progressDone) / progressRate
     }
 
-    static let commandNames: [String: String] = [
-        "backup-config": "配置备份", "backup-full": "完整备份",
-        "install": "安装 U60 Pro 软件", "uninstall": "卸载 U60 助手", "status": "读取状态",
-    ]
+    func commandTitle(_ cmd: String) -> String {
+        I18n.t("cmd.\(cmd)", lang: lang)
+    }
 
     private var statusTask: Task<Void, Never>?
 
@@ -96,11 +96,11 @@ final class Toolkit {
         progressRate = 0
         progressStartedAt = nil
         lastOutputAt = Date()
-        let name = args.first.map { Self.commandNames[$0] ?? $0 } ?? ""
-        log.append("▶︎ 开始：" + name)
+        let name = args.first.map { commandTitle($0) } ?? ""
+        log.append(I18n.t("log.startPrefix", lang: lang) + name)
         // A full backup takes a quarter of an hour; the Mac must not doze off meanwhile.
         sleepActivity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
-                                                              reason: "U60 刷机助手：\(name)")
+                                                              reason: "\(I18n.t("app.title", lang: lang)): \(name)")
         var failure: String?
         var success: String?
         let code = await execute(args, env: env) { [weak self] line in
@@ -140,7 +140,7 @@ final class Toolkit {
         if let sleepActivity { ProcessInfo.processInfo.endActivity(sleepActivity) }
         sleepActivity = nil
         let ok = code == 0 && failure == nil
-        result = (ok, ok ? (success ?? "完成") : (failure ?? "失败（退出码 \(code)）"))
+        result = (ok, ok ? (success ?? I18n.t("log.done", lang: lang)) : (failure ?? I18n.tf("log.failed", lang: lang, ["code": "\(code)"])))
         await refreshStatus()
         return ok
     }
@@ -155,6 +155,7 @@ final class Toolkit {
         let adbDir = (adbPath as NSString).deletingLastPathComponent
         environment["PATH"] = "\(adbDir):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         environment["ADB"] = adbPath
+        environment["OPENU60_LANG"] = lang.rawValue
         for (k, v) in env { environment[k] = v }
         process.environment = environment
         let pipe = Pipe()
@@ -179,8 +180,9 @@ final class Toolkit {
                 }
             }
             do { try process.run() } catch {
+                let errMsg = I18n.tf("log.execFail", lang: lang, ["err": error.localizedDescription])
                 Task { @MainActor in
-                    onLine("无法启动安装脚本：\(error.localizedDescription)")
+                    onLine(errMsg)
                     continuation.resume(returning: 126)
                 }
             }

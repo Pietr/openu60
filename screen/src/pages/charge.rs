@@ -2,11 +2,12 @@
 
 use super::{button, header, switch_row, Action, Hits};
 use crate::gfx::{palette, Align, Canvas, FontId, Rgba};
+use crate::i18n::tr;
 use crate::model::{BatteryLook, Status};
 
 pub fn draw(c: &mut Canvas, s: &Status, page: usize, pages: usize) -> Hits {
     super::status_bar(c, s, true);
-    header(c, "充电");
+    header(c, tr(s.lang, "charge.title"));
     let mut hits = Hits::new();
     let (x, w) = (14.0, 292.0);
 
@@ -17,13 +18,13 @@ pub fn draw(c: &mut Canvas, s: &Status, page: usize, pages: usize) -> Hits {
     c.text(FontId::Sans, "%", x + 18.0 + a, y + 52.0, 12.0, palette::DIM, Align::Left);
     let look = s.battery_look();
     let state = match look {
-        BatteryLook::Bypass => "直供电中 · 电池不充不放",
-        BatteryLook::Slow => "慢速充电",
-        BatteryLook::Charging => "正在充电",
+        BatteryLook::Bypass => tr(s.lang, "charge.bypass_full"),
+        BatteryLook::Slow => tr(s.lang, "charge.slow"),
+        BatteryLook::Charging => tr(s.lang, "charge.charging"),
         // The USB-C port is giving power out, so a cable to a computer does not charge.
-        BatteryLook::Idle if s.powerbank => "反向供电中 · 不会充电",
-        BatteryLook::Idle if s.charger_connected => "已接电源",
-        BatteryLook::Idle => "未接电源",
+        BatteryLook::Idle if s.powerbank => tr(s.lang, "charge.powerbank_on"),
+        BatteryLook::Idle if s.charger_connected => tr(s.lang, "charge.plugged"),
+        BatteryLook::Idle => tr(s.lang, "charge.unplugged"),
     };
     let state_col = match look {
         BatteryLook::Bypass | BatteryLook::Charging => palette::SKY,
@@ -48,10 +49,10 @@ pub fn draw(c: &mut Canvas, s: &Status, page: usize, pages: usize) -> Hits {
     c.level_bar(x + 14.0, y + 68.0, w - 28.0, 12.0, s.battery as f32 / 100.0, col);
 
     // Charge limit = "direct supply": stop at the limit and run from the charger.
-    hits.push((Action::ChargeLimitToggle, switch_row(c, x, 188.0, w, "直供电", "充到上限就停，直接用充电器的电，护电池", s.charge_limit_enabled)));
+    hits.push((Action::ChargeLimitToggle, switch_row(c, x, 188.0, w, tr(s.lang, "charge.direct_title"), tr(s.lang, "charge.direct_note"), s.charge_limit_enabled)));
     let y = 260.0;
     c.glass(x, y, w, 78.0, 18.0);
-    c.text(FontId::Sans, "充电上限", x + 14.0, y + 26.0, 13.0, palette::TEXT, Align::Left);
+    c.text(FontId::Sans, tr(s.lang, "charge.limit_title"), x + 14.0, y + 26.0, 13.0, palette::TEXT, Align::Left);
     c.text(FontId::Digits, &format!("{}%", s.charge_limit), x + w - 14.0, y + 28.0, 22.0, palette::WHITE, Align::Right);
     let (bx, by, bw) = (x + 60.0, y + 44.0, w - 120.0);
     c.rrect(bx, by, bw, 18.0, 9.0, Rgba(255, 255, 255, 30));
@@ -60,7 +61,7 @@ pub fn draw(c: &mut Canvas, s: &Status, page: usize, pages: usize) -> Hits {
     hits.push((Action::ChargeLimit(-5), button(c, x + 12.0, y + 38.0, 40.0, 30.0, "-", Rgba(255, 255, 255, 28))));
     hits.push((Action::ChargeLimit(5), button(c, x + w - 52.0, y + 38.0, 40.0, 30.0, "+", Rgba(255, 255, 255, 28))));
 
-    hits.push((Action::PowerbankToggle, switch_row(c, x, 348.0, w, "反向供电", "用 USB 口给手机等设备充电", s.powerbank)));
+    hits.push((Action::PowerbankToggle, switch_row(c, x, 348.0, w, tr(s.lang, "charge.powerbank_title"), tr(s.lang, "charge.powerbank_note"), s.powerbank)));
     c.page_dots(160.0, 462.0, pages, page);
     hits
 }

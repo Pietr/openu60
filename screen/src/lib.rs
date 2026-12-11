@@ -2,6 +2,7 @@ pub mod actions;
 pub mod data;
 pub mod display;
 pub mod gfx;
+pub mod i18n;
 pub mod input;
 pub mod model;
 pub mod pages;

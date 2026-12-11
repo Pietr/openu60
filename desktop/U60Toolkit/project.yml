@@ -23,21 +23,21 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: U60 刷机助手
-        CFBundleName: U60 刷机助手
-        CFBundleDevelopmentRegion: zh-Hans
-        CFBundleLocalizations: [zh-Hans]
+        CFBundleDisplayName: OpenU60 Toolkit
+        CFBundleName: OpenU60 Toolkit
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl, zh-Hans]
         CFBundleAllowMixedLocalizations: true
         LSApplicationCategoryType: public.app-category.utilities
-        NSHumanReadableCopyright: OpenU60 · 与中兴通讯无关联
+        NSHumanReadableCopyright: OpenU60 International · Not affiliated with ZTE
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: 需要访问本地网络，登录 U60 Pro 的网页后台来打开 USB 调试。
+        NSLocalNetworkUsageDescription: Local network access is needed to sign in to the ZTE U60 Pro admin panel and enable USB debugging.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.openu60.u60toolkit
-        PRODUCT_NAME: U60 刷机助手
+        PRODUCT_NAME: OpenU60 Toolkit
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

@@ -2,7 +2,8 @@
 //! Usage: screen-preview <sans.ttf> <digits.ttf> <out dir>
 
 use openu60_screen::gfx::{Canvas, Fonts};
-use openu60_screen::{model::Status, pages, wallpaper};
+use openu60_screen::i18n::Lang;
+use openu60_screen::{model::{Call, CallState, Status}, pages, wallpaper};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -10,37 +11,44 @@ fn main() {
     let out = std::path::PathBuf::from(&a[3]);
     std::fs::create_dir_all(&out).unwrap();
     let wall = match std::env::var("THEME").as_deref() { Ok("space") => wallpaper::space(), Ok("aurora") => wallpaper::aurora(), _ => wallpaper::earth() };
-    let s = Status::mock();
+    let mut s = Status::mock();
+    s.lang = match std::env::var("OPENU60_LANG").as_deref() {
+        Ok("pl-PL") => Lang::PlPl,
+        Ok("zh-CN") => Lang::ZhCn,
+        _ => Lang::EnUs,
+    };
     let pages: Vec<(&str, Box<dyn Fn(&mut Canvas)>)> = vec![
+        ("0-lang-setup", Box::new(|c: &mut Canvas| { pages::language::draw_setup(c, s.lang); })),
         ("1-cover", Box::new(|c: &mut Canvas| pages::cover::draw(c, &s))),
-        ("2-network", Box::new(|c: &mut Canvas| pages::network::draw(c, &s, 0, 5))),
-        ("2b-sms", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, None, 0, 1, 7); })),
-        ("2c-sms-thread", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("+61 412 345 678"))), 0, 1, 7); })),
-        ("2d-sms-long", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("10086"))), 0, 1, 7); })),
-        ("3-wifi", Box::new(|c: &mut Canvas| { pages::wifi::draw(c, &s, 1, 5); })),
-        ("4-charge", Box::new(|c: &mut Canvas| { pages::charge::draw(c, &s, 2, 5); })),
-        ("4b-charge-bypass", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 80; m.charging = true; m.charger_connected = true; m.bypass = true; m.battery_watts = 0.0; pages::charge::draw(c, &m, 2, 5); })),
-        ("4c-charge-normal", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 62; m.charging = true; m.charger_connected = true; m.battery_watts = 11.2; pages::charge::draw(c, &m, 2, 5); })),
-        ("4d-charge-slow", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 41; m.charging = true; m.charger_connected = true; m.slow_charge = true; m.battery_watts = 1.9; pages::charge::draw(c, &m, 2, 5); })),
-        ("4e-charge-low", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 12; m.charging = false; pages::charge::draw(c, &m, 2, 5); })),
-        ("5-adblock", Box::new(|c: &mut Canvas| { pages::adblock::draw(c, &s, 3, 6); })),
-        ("5-pair", Box::new(|c: &mut Canvas| { pages::pair::draw(c, &s, 4, 6); })),
-        ("6-settings", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), None, 5, 6); })),
-        ("6b-appearance", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Appearance), 5, 6); })),
-        ("6c-display", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Display), 5, 6); })),
-        ("6d-advanced", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Advanced), 5, 6); })),
+        ("2-network", Box::new(|c: &mut Canvas| pages::network::draw(c, &s, 0, pages::PAGE_COUNT))),
+        ("2b-sms", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, None, 0, 1, pages::PAGE_COUNT); })),
+        ("2c-sms-thread", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("+61 412 345 678"))), 0, 1, pages::PAGE_COUNT); })),
+        ("2d-sms-long", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("10086"))), 0, 1, pages::PAGE_COUNT); })),
+        ("3-wifi", Box::new(|c: &mut Canvas| { pages::wifi::draw(c, &s, 2, pages::PAGE_COUNT); })),
+        ("4-charge", Box::new(|c: &mut Canvas| { pages::charge::draw(c, &s, 3, pages::PAGE_COUNT); })),
+        ("4b-charge-bypass", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 80; m.charging = true; m.charger_connected = true; m.bypass = true; m.battery_watts = 0.0; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
+        ("4c-charge-normal", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 62; m.charging = true; m.charger_connected = true; m.battery_watts = 11.2; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
+        ("4d-charge-slow", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 41; m.charging = true; m.charger_connected = true; m.slow_charge = true; m.battery_watts = 1.9; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
+        ("4e-charge-low", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 12; m.charging = false; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
+        ("5-adblock", Box::new(|c: &mut Canvas| { pages::adblock::draw(c, &s, 4, pages::PAGE_COUNT); })),
+        ("5-pair", Box::new(|c: &mut Canvas| { pages::pair::draw(c, &s, 5, pages::PAGE_COUNT); })),
+        ("6-settings", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), None, 6, pages::PAGE_COUNT); })),
+        ("6b-appearance", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Appearance), 6, pages::PAGE_COUNT); })),
+        ("6c-display", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Display), 6, pages::PAGE_COUNT); })),
+        ("6d-advanced", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Advanced), 6, pages::PAGE_COUNT); })),
+        ("6g-language", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Language), 6, pages::PAGE_COUNT); })),
         ("7-usb-prompt", Box::new(|c: &mut Canvas| { pages::usb::draw(c, &s); })),
-        ("6f-usb", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Usb), 5, 6); })),
-        ("6e-time", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 5, 6); })),
+        ("6f-usb", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Usb), 6, pages::PAGE_COUNT); })),
+        ("6e-time", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 6, pages::PAGE_COUNT); })),
         ("6f-time-manual", Box::new(|c: &mut Canvas| {
             let mut m = s.clone();
             m.clock.manual = true;
             m.clock.source = "manual".into();
             m.clock.offset_min = 480;
             m.clock.zone = "UTC+08:00".into();
-            pages::more::draw(c, &m, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 5, 6);
+            pages::more::draw(c, &m, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 6, pages::PAGE_COUNT);
         })),
-        ("7-call", Box::new(|c: &mut Canvas| { pages::network::draw(c, &s, 0, 5); pages::call::draw(c, &openu60_screen::model::Call { number: "138 0013 8000".into(), state: "来电", since: std::time::Instant::now() }); })),
+        ("7-call", Box::new(|c: &mut Canvas| { pages::network::draw(c, &s, 0, pages::PAGE_COUNT); pages::call::draw(c, &Call { number: "138 0013 8000".into(), state: CallState::Incoming, since: std::time::Instant::now() }, s.lang); })),
     ];
     for (name, draw) in pages {
         let mut c = Canvas::new(&fonts);

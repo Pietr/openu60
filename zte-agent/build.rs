@@ -6,25 +6,25 @@ use std::fs;
 use std::path::Path;
 
 const PLACEHOLDER: &str = r#"<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>U60 Pro 管理面板</title>
+<title>OpenU60 Admin Panel</title>
 <style>
-  body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  body{font-family:system-ui,-apple-system,sans-serif;
        background:#0b0f17;color:#cbd5e1;display:flex;min-height:100vh;
        align-items:center;justify-content:center;margin:0}
-  .box{max-width:540px;padding:2rem;text-align:center;line-height:1.8}
+  .box{max-width:560px;padding:2rem;text-align:center;line-height:1.8}
   code{background:#1e293b;padding:.15em .45em;border-radius:6px;color:#67e8f9}
   h1{font-size:1.3rem}
 </style>
 </head>
 <body><div class="box">
-  <h1>Web 管理面板未构建</h1>
-  <p>此 zte-agent 二进制中嵌入的是占位页面。</p>
-  <p>构建前端后重新编译即可：<br><code>cd web-admin &amp;&amp; pnpm install &amp;&amp; pnpm build</code></p>
-  <p>REST API 不受影响：<code>POST /api/auth/login</code></p>
+  <h1>Web Admin Panel Not Built / Panel WWW nie został zbudowany</h1>
+  <p>This <code>zte-agent</code> binary embeds the placeholder page.</p>
+  <p>Build the frontend first and recompile:<br><code>cd web-admin &amp;&amp; pnpm install &amp;&amp; pnpm build</code></p>
+  <p>REST API remains active: <code>POST /api/auth/login</code></p>
 </div></body>
 </html>"#;
 

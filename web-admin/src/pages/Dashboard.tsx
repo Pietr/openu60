@@ -20,6 +20,7 @@ import { parseSignal, rsrpToBars, type ParsedSignal } from '../lib/signal'
 import { Card, Stat, Badge, Button, Progress, KV } from '../components/ui'
 import { LineChart, SignalBars as SB } from '../components/LineChart'
 import { toast } from '../components/ui'
+import { useI18n } from '../i18n'
 
 interface DashState {
   signal: ParsedSignal | null
@@ -44,6 +45,7 @@ const initial: DashState = {
 }
 
 export default function Dashboard() {
+  const { t } = useI18n()
   const [st, setSt] = useState<DashState>(initial)
   const { series: speedSeries, push: pushSpeed } = useSeries<{ rx: number; tx: number }>(40)
   const [killing, setKilling] = useState(false)
@@ -88,27 +90,32 @@ export default function Dashboard() {
     const connected = num(st.charger?.charger_connect) === 1
     const stopped = st.chargeControl?.charging_stopped === true
     const status = num(st.charger?.charge_status)
-    if (connected && stopped) return '已停止充电'
-    if (status === 1) return '充电中'
-    if (connected) return '已连接电源'
-    return '使用电池'
-  }, [st.charger, st.chargeControl])
+    if (connected && stopped) return t('dash.batStopped')
+    if (status === 1) return t('dash.batCharging')
+    if (connected) return t('dash.batPlugged')
+    return t('dash.batBattery')
+  }, [st.charger, st.chargeControl, t])
 
   const clients = useMemo(() => {
     const hosts = st.clients?.hosts
     if (!hosts || typeof hosts !== 'object') return []
     return Object.entries(hosts).map(([mac, h]: [string, any]) => ({
       mac,
-      name: h?.name || '未知设备',
+      name: h?.name || t('dash.unknownDevice'),
       ip: h?.ipaddrs?.[0] || h?.ipv4 || '--',
     }))
-  }, [st.clients])
+  }, [st.clients, t])
 
   const killBloat = async () => {
     setKilling(true)
     try {
       const r = await api.post('/api/system/kill-bloat', { all: true })
-      toast.success(`已清理 ${r.killed?.length ?? 0} 个进程，释放 ${fmtBytes((r.freed_rss_kb ?? 0) * 1024)}`)
+      toast.success(
+        t('dash.cleaned', {
+          count: r.killed?.length ?? 0,
+          mem: fmtBytes((r.freed_rss_kb ?? 0) * 1024),
+        }),
+      )
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -125,7 +132,7 @@ export default function Dashboard() {
         <Card pad>
           <Stat
             icon={<SignalIcon size={18} />}
-            label="蜂窝网络"
+            label={t('dash.cellular')}
             value={
               <span className="flex items-center gap-2">
                 {sig?.op.provider || '--'}
@@ -136,7 +143,7 @@ export default function Dashboard() {
               sig ? (
                 <span className="flex items-center gap-1.5">
                   <Badge tone={sig.displayType.includes('5G') ? 'brand' : 'slate'}>{sig.displayType}</Badge>
-                  {sig.op.roaming && <Badge tone="yellow">漫游</Badge>}
+                  {sig.op.roaming && <Badge tone="yellow">{t('dash.roaming')}</Badge>}
                 </span>
               ) : '--'
             }
@@ -145,7 +152,7 @@ export default function Dashboard() {
         <Card pad>
           <Stat
             icon={<ArrowDownUp size={18} />}
-            label="实时速率"
+            label={t('dash.realtimeSpeed')}
             value={
               <span className="tabular">
                 <span className="text-brand-500">↓</span> {fmtSpeed(st.speed?.rx_speed)}
@@ -161,7 +168,7 @@ export default function Dashboard() {
         <Card pad>
           <Stat
             icon={<BatteryCharging size={18} />}
-            label="电池"
+            label={t('dash.battery')}
             value={batCap != null ? `${batCap}%` : '--'}
             sub={charging}
           />
@@ -170,9 +177,15 @@ export default function Dashboard() {
         <Card pad>
           <Stat
             icon={<Cpu size={18} />}
-            label="CPU / 内存"
+            label={t('dash.cpuMem')}
             value={`${fmtPercent(st.cpu?.overall)} / ${fmtPercent(st.memory?.usage_pct)}`}
-            sub={cpuTemp != null ? `CPU 温度 ${cpuTemp.toFixed(1)}°C` : (st.device ? `负载 ${st.device.load_avg?.map((l: number) => l.toFixed(2)).join(' ')}` : '--')}
+            sub={
+              cpuTemp != null
+                ? t('dash.cpuTemp', { temp: cpuTemp.toFixed(1) })
+                : st.device
+                  ? t('dash.load', { load: st.device.load_avg?.map((l: number) => l.toFixed(2)).join(' ') ?? '' })
+                  : '--'
+            }
           />
           <div className="mt-2 flex gap-2">
             <Progress value={num0(st.cpu?.overall)} tone="auto" className="flex-1" />
@@ -183,29 +196,29 @@ export default function Dashboard() {
 
       {/* 网速曲线 */}
       <Card
-        title="实时网速"
+        title={t('dash.speedChart')}
         icon={<Activity size={15} />}
-        extra={<span className="text-xs text-slate-400">最近 2 分钟</span>}
+        extra={<span className="text-xs text-slate-400">{t('dash.last2Min')}</span>}
       >
         <LineChart
           data={speedSeries}
           height={170}
           series={[
-            { key: 'rx', label: '下行', color: '#06b6d4', get: (d) => d.rx, fmt: (v) => fmtSpeed(v) },
-            { key: 'tx', label: '上行', color: '#10b981', get: (d) => d.tx, fmt: (v) => fmtSpeed(v) },
+            { key: 'rx', label: t('dash.rx'), color: '#06b6d4', get: (d) => d.rx, fmt: (v) => fmtSpeed(v) },
+            { key: 'tx', label: t('dash.tx'), color: '#10b981', get: (d) => d.tx, fmt: (v) => fmtSpeed(v) },
           ]}
         />
       </Card>
 
       {/* 蜂窝 + 设备 */}
       <div className="grid gap-3 lg:grid-cols-2">
-        <Card title="蜂窝详情" icon={<SignalIcon size={15} />}>
+        <Card title={t('dash.cellDetails')} icon={<SignalIcon size={15} />}>
           {sig ? (
             <dl className="divide-y divide-slate-100 dark:divide-white/5">
-              <KV k="运营商" v={`${sig.op.provider || '--'} · ${sig.displayType}`} />
+              <KV k={t('dash.carrier')} v={`${sig.op.provider || '--'} · ${sig.displayType}`} />
               {sig.nr.rsrp != null && (
                 <>
-                  <KV k="NR 频段" v={sig.nr.band || '--'} />
+                  <KV k={t('dash.nrBand')} v={sig.nr.band || '--'} />
                   <KV
                     k="NR RSRP / RSRQ / SINR"
                     v={`${sig.nr.rsrp?.toFixed(0)} / ${sig.nr.rsrq?.toFixed(0) ?? '--'} / ${sig.nr.sinr?.toFixed(0) ?? '--'} dBm`}
@@ -214,35 +227,35 @@ export default function Dashboard() {
               )}
               {sig.lte.rsrp != null && (
                 <>
-                  <KV k="LTE 频段" v={sig.lte.band || '--'} />
+                  <KV k={t('dash.lteBand')} v={sig.lte.band || '--'} />
                   <KV
                     k="LTE RSRP / RSRQ / SINR"
                     v={`${sig.lte.rsrp?.toFixed(0)} / ${sig.lte.rsrq?.toFixed(0) ?? '--'} / ${sig.lte.sinr?.toFixed(0) ?? '--'} dBm`}
                   />
                 </>
               )}
-              <KV k="信号评级" v={<span className={level.color}>{rsrp != null ? `${rsrp.toFixed(0)} dBm · ${level.label}` : '--'}</span>} />
-              <KV k="PCI / 小区" v={`${sig.nr.pci || sig.lte.pci || '--'} / ${sig.nr.cellID || sig.lte.cellID || '--'}`} />
+              <KV k={t('dash.signalRating')} v={<span className={level.color}>{rsrp != null ? `${rsrp.toFixed(0)} dBm · ${level.label}` : '--'}</span>} />
+              <KV k={t('dash.pciCell')} v={`${sig.nr.pci || sig.lte.pci || '--'} / ${sig.nr.cellID || sig.lte.cellID || '--'}`} />
             </dl>
           ) : (
-            <div className="py-4 text-center text-sm text-slate-400">等待信号数据…</div>
+            <div className="py-4 text-center text-sm text-slate-400">{t('dash.waitSignal')}</div>
           )}
         </Card>
 
-        <Card title="设备信息" icon={<Cpu size={15} />}>
+        <Card title={t('dash.deviceInfo')} icon={<Cpu size={15} />}>
           <dl className="divide-y divide-slate-100 dark:divide-white/5">
-            <KV k="主机名" v={st.device?.hostname} />
-            <KV k="运行时间" v={fmtUptime(num(st.device?.uptime_secs))} />
-            <KV k="负载 (1/5/15)" v={st.device?.load_avg?.map((l: number) => l.toFixed(2)).join('  ')} />
-            <KV k="内存" v={st.memory ? `${fmtBytes(num0(st.memory.used_kb) * 1024)} / ${fmtBytes(num0(st.memory.total_kb) * 1024)}` : '--'} />
-            <KV k="电池电压/温度" v={st.battery ? `${(num0(st.battery.battery_voltage ?? st.battery.voltage_mv) / (num(st.battery.battery_voltage) ? 1000 : 1)).toFixed(2)}V · ${num(st.battery.battery_temperature)?.toFixed(1) ?? '--'}°C` : '--'} />
-            <KV k="内核" v={<span className="font-mono text-[11px]">{String(st.device?.kernel ?? '--').split(' ').slice(0, 3).join(' ')}</span>} />
+            <KV k={t('dash.hostname')} v={st.device?.hostname} />
+            <KV k={t('dash.uptime')} v={fmtUptime(num(st.device?.uptime_secs))} />
+            <KV k={t('dash.loadAvg')} v={st.device?.load_avg?.map((l: number) => l.toFixed(2)).join('  ')} />
+            <KV k={t('dash.memory')} v={st.memory ? `${fmtBytes(num0(st.memory.used_kb) * 1024)} / ${fmtBytes(num0(st.memory.total_kb) * 1024)}` : '--'} />
+            <KV k={t('dash.batteryVoltTemp')} v={st.battery ? `${(num0(st.battery.battery_voltage ?? st.battery.voltage_mv) / (num(st.battery.battery_voltage) ? 1000 : 1)).toFixed(2)}V · ${num(st.battery.battery_temperature)?.toFixed(1) ?? '--'}°C` : '--'} />
+            <KV k={t('dash.kernel')} v={<span className="font-mono text-[11px]">{String(st.device?.kernel ?? '--').split(' ').slice(0, 3).join(' ')}</span>} />
           </dl>
           {st.cpu && st.cpu.cores.length > 0 && (
             <div className="mt-3 grid grid-cols-4 gap-1.5">
               {st.cpu.cores.map((c, i) => (
                 <div key={i} className="rounded-lg bg-slate-100 px-2 py-1 text-center dark:bg-white/5">
-                  <div className="text-[10px] text-slate-400">核{i}</div>
+                  <div className="text-[10px] text-slate-400">{t('dash.core', { i })}</div>
                   <div className="tabular text-xs font-semibold">{c.toFixed(0)}%</div>
                 </div>
               ))}
@@ -253,12 +266,12 @@ export default function Dashboard() {
 
       {/* 流量 + WiFi */}
       <div className="grid gap-3 lg:grid-cols-2">
-        <Card title="流量统计" icon={<DatabaseZap size={15} />}>
+        <Card title={t('dash.trafficStats')} icon={<DatabaseZap size={15} />}>
           <div className="grid grid-cols-3 gap-3 text-center">
             {[
-              { label: '今日', d: st.usage?.day },
-              { label: '本月', d: st.usage?.month },
-              { label: '总计', d: st.usage?.total },
+              { label: t('dash.today'), d: st.usage?.day },
+              { label: t('dash.thisMonth'), d: st.usage?.month },
+              { label: t('dash.total'), d: st.usage?.total },
             ].map(({ label, d }) => (
               <div key={label} className="rounded-xl bg-slate-50 p-3 dark:bg-white/5">
                 <div className="text-xs text-slate-400">{label}</div>
@@ -273,15 +286,15 @@ export default function Dashboard() {
           </div>
         </Card>
 
-        <Card title="WiFi" icon={<Wifi size={15} />}>
+        <Card title={t('dash.wifi')} icon={<Wifi size={15} />}>
           <dl className="divide-y divide-slate-100 dark:divide-white/5">
-            <KV k="2.4G SSID" v={st.wifi?.ssid_2g || '--'} />
-            <KV k="5G SSID" v={st.wifi?.ssid_5g || '--'} />
+            <KV k={t('dash.ssid2g')} v={st.wifi?.ssid_2g || '--'} />
+            <KV k={t('dash.ssid5g')} v={st.wifi?.ssid_5g || '--'} />
             <KV
-              k="已连接设备"
+              k={t('dash.connectedDevices')}
               v={`2.4G: ${st.wifi?.clients_2g ?? '--'} · 5G: ${st.wifi?.clients_5g ?? '--'}`}
             />
-            <KV k="WiFi 开关" v={st.wifi ? (String(st.wifi.wifi_onoff) === '1' ? <Badge tone="green">开启</Badge> : <Badge tone="red">关闭</Badge>) : '--'} />
+            <KV k={t('dash.wifiSwitch')} v={st.wifi ? (String(st.wifi.wifi_onoff) === '1' ? <Badge tone="green">{t('common.on')}</Badge> : <Badge tone="red">{t('common.off')}</Badge>) : '--'} />
           </dl>
         </Card>
       </div>
@@ -289,20 +302,20 @@ export default function Dashboard() {
       {/* 客户端 + 进程 */}
       <div className="grid gap-3 lg:grid-cols-2">
         <Card
-          title="已连接设备"
+          title={t('dash.clientsTitle')}
           icon={<Users size={15} />}
-          extra={<Badge tone="brand">{clients.length} 台</Badge>}
+          extra={<Badge tone="brand">{t('dash.clientsCount', { n: clients.length })}</Badge>}
         >
           {clients.length === 0 ? (
-            <div className="py-4 text-center text-sm text-slate-400">暂无客户端</div>
+            <div className="py-4 text-center text-sm text-slate-400">{t('dash.noClients')}</div>
           ) : (
             <div className="max-h-56 overflow-y-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-slate-400">
-                    <th className="pb-2 font-medium">设备</th>
-                    <th className="pb-2 font-medium">IP</th>
-                    <th className="hidden pb-2 font-medium sm:table-cell">MAC</th>
+                    <th className="pb-2 font-medium">{t('dash.colDevice')}</th>
+                    <th className="pb-2 font-medium">{t('dash.colIp')}</th>
+                    <th className="hidden pb-2 font-medium sm:table-cell">{t('dash.colMac')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -320,21 +333,21 @@ export default function Dashboard() {
         </Card>
 
         <Card
-          title="进程 Top 5"
+          title={t('dash.topProcesses')}
           icon={<MemoryStick size={15} />}
           extra={
             <Button size="sm" variant="danger" icon={<Trash2 size={13} />} loading={killing} onClick={killBloat}>
-              清理冗余进程{st.top ? ` (${st.top.bloat_count})` : ''}
+              {st.top ? t('dash.cleanBloatCount', { n: st.top.bloat_count }) : t('dash.cleanBloat')}
             </Button>
           }
         >
           {!st.top ? (
-            <div className="py-4 text-center text-sm text-slate-400">加载中…</div>
+            <div className="py-4 text-center text-sm text-slate-400">{t('common.loading')}</div>
           ) : (
             <>
               {st.top.bloat_count > 0 && (
                 <p className="mb-2 text-xs text-amber-500">
-                  发现 {st.top.bloat_count} 个冗余守护进程，占用 {fmtBytes(num0(st.top.bloat_rss_kb) * 1024)} 内存
+                  {t('dash.bloatWarn', { n: st.top.bloat_count, mem: fmtBytes(num0(st.top.bloat_rss_kb) * 1024) })}
                 </p>
               )}
               <div className="space-y-1.5">
@@ -343,7 +356,7 @@ export default function Dashboard() {
                     <span className="tabular w-14 shrink-0 font-mono text-xs text-slate-400">{p.pid}</span>
                     <span className="min-w-0 flex-1 truncate font-medium">
                       {p.name}
-                      {p.is_bloat && <Badge tone="yellow">冗余</Badge>}
+                      {p.is_bloat && <Badge tone="yellow">{t('dash.bloatTag')}</Badge>}
                     </span>
                     <span className="tabular w-14 text-right text-xs">{p.cpu_pct.toFixed(1)}%</span>
                     <span className="tabular w-16 text-right text-xs text-slate-400">{fmtBytes(p.rss_kb * 1024)}</span>

@@ -69,11 +69,16 @@ pub struct Metrics {
     pub advance_width: f32,
 }
 
+const FALLBACK_FONT: &[u8] = include_bytes!("../assets/latin-ext-fallback.ttf");
+
 /// Fonts are parsed lazily (ab_glyph), so even the 15 MB system CJK font opens instantly.
+/// An embedded 65 KB Latin-Extended-A fallback ensures Polish diacritics (ą ć ę ł ń ó ś ź ż)
+/// always render even when the vendor CJK font omits them.
 pub struct Fonts {
     sans: ab_glyph::FontVec,
     digits: ab_glyph::FontVec,
-    cache: RefCell<HashMap<(FontId, char, u32), (Metrics, Vec<u8>)>>,
+    fallback: Option<ab_glyph::FontVec>,
+    cache: RefCell<HashMap<(u8, char, u32), (Metrics, Vec<u8>)>>,
 }
 
 fn em_scale(font: &ab_glyph::FontVec, size: f32) -> ab_glyph::PxScale {
@@ -87,6 +92,7 @@ impl Fonts {
         Ok(Self {
             sans: ab_glyph::FontVec::try_from_vec(sans.to_vec()).map_err(|e| e.to_string())?,
             digits: ab_glyph::FontVec::try_from_vec(digits.to_vec()).map_err(|e| e.to_string())?,
+            fallback: ab_glyph::FontVec::try_from_vec(FALLBACK_FONT.to_vec()).ok(),
             cache: RefCell::new(HashMap::new()),
         })
     }
@@ -95,16 +101,31 @@ impl Fonts {
         Ok(Self {
             sans: ab_glyph::FontVec::try_from_vec(sans).map_err(|e| e.to_string())?,
             digits: ab_glyph::FontVec::try_from_vec(digits).map_err(|e| e.to_string())?,
+            fallback: ab_glyph::FontVec::try_from_vec(FALLBACK_FONT.to_vec()).ok(),
             cache: RefCell::new(HashMap::new()),
         })
     }
 
-    fn font(&self, id: FontId, ch: char) -> (&ab_glyph::FontVec, FontId) {
+    fn font(&self, id: FontId, ch: char) -> (&ab_glyph::FontVec, u8) {
         use ab_glyph::Font;
-        match id {
-            FontId::Digits if self.digits.glyph_id(ch).0 != 0 => (&self.digits, FontId::Digits),
-            _ => (&self.sans, FontId::Sans),
+        if id == FontId::Digits && self.digits.glyph_id(ch).0 != 0 {
+            return (&self.digits, 1);
         }
+        if self.sans.glyph_id(ch).0 != 0 {
+            return (&self.sans, 0);
+        }
+        if let Some(fb) = &self.fallback {
+            if fb.glyph_id(ch).0 != 0 {
+                return (fb, 2);
+            }
+        }
+        (&self.sans, 0)
+    }
+
+    pub fn has_glyph(&self, id: FontId, ch: char) -> bool {
+        use ab_glyph::Font;
+        let (font, _) = self.font(id, ch);
+        font.glyph_id(ch).0 != 0
     }
 
     fn advance(&self, id: FontId, ch: char, size: f32) -> f32 {
@@ -414,6 +435,21 @@ impl<'f> Canvas<'f> {
                 let o = y * pitch + x * 2;
                 out[o..o + 2].copy_from_slice(&v.to_le_bytes());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_font_renders_all_polish_characters() {
+        let fonts = Fonts::load(FALLBACK_FONT, FALLBACK_FONT).expect("embedded fallback font loads");
+        for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars() {
+            assert!(fonts.has_glyph(FontId::Sans, ch), "missing Polish glyph: {ch}");
+            let (m, mask) = fonts.glyph(FontId::Sans, ch, 14.0);
+            assert!(m.width > 0 && m.height > 0 && !mask.is_empty(), "empty bitmap for {ch}");
         }
     }
 }

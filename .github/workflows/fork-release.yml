@@ -1,0 +1,362 @@
+name: Fork Release (OpenU60 International)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: 'Base upstream version (e.g. 0.2.22)'
+        required: true
+        type: string
+      revision:
+        description: 'Fork revision number (e.g. 1 -> 0.2.22-r1)'
+        required: true
+        default: '1'
+        type: string
+      build_number:
+        description: 'Monotonic numeric build ID for router OTA (must increase per release)'
+        required: true
+        type: string
+      notes_en:
+        description: 'Changelog (English)'
+        required: false
+        default: 'OpenU60 International multilingual release (EN / PL / ZH).'
+        type: string
+      notes_pl:
+        description: 'Changelog (Polski)'
+        required: false
+        default: 'Wielojęzyczne wydanie OpenU60 International (EN / PL / ZH).'
+        type: string
+      notes_zh:
+        description: 'Changelog (简体中文)'
+        required: false
+        default: 'OpenU60 International 多语言版本（EN / PL / ZH）。'
+        type: string
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-build-linux-win:
+    name: Verify, Build Router & Win/Linux Installers
+    runs-on: ubuntu-latest
+    outputs:
+      fork_version: ${{ steps.meta.outputs.fork_version }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      upstream_sha: ${{ steps.meta.outputs.upstream_sha }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate version & check tag uniqueness
+        id: meta
+        run: |
+          UV="${{ inputs.upstream_version }}"
+          REV="${{ inputs.revision }}"
+          BN="${{ inputs.build_number }}"
+          if ! echo "$UV" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: upstream_version must match X.Y.Z (got '$UV')" >&2
+            exit 1
+          fi
+          if ! echo "$REV" | grep -qE '^[1-9][0-9]*$'; then
+            echo "ERROR: revision must be a positive integer (got '$REV')" >&2
+            exit 1
+          fi
+          if ! echo "$BN" | grep -qE '^[1-9][0-9]*$'; then
+            echo "ERROR: build_number must be a positive integer (got '$BN')" >&2
+            exit 1
+          fi
+          FORK_VER="${UV}-r${REV}"
+          TAG="intl-v${FORK_VER}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "ERROR: Tag $TAG already exists!" >&2
+            exit 1
+          fi
+          UPSTREAM_SHA=$(git rev-parse --short sync/upstream-main 2>/dev/null || git rev-parse --short HEAD)
+          BUILD_DATE=$(date -u +"%Y-%m-%d")
+          echo "fork_version=$FORK_VER" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate i18n bundles
+        run: python3 scripts/ci/check_i18n.py
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.3.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-admin/pnpm-lock.yaml
+
+      - name: Build web-admin
+        working-directory: web-admin
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Install Rust & targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl,x86_64-unknown-linux-musl,i686-pc-windows-gnu
+
+      - name: Install cross-compile toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu musl-tools gcc-mingw-w64-i686
+
+      - name: Run workspace unit tests before building release
+        run: cargo test --workspace --locked
+
+      - name: Build router binaries (aarch64-unknown-linux-musl)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+          OPENU60_CHANNEL: intl
+          OPENU60_VERSION: ${{ steps.meta.outputs.fork_version }}
+          OPENU60_BUILD: ${{ inputs.build_number }}
+          OPENU60_FORK_REPO: ${{ github.repository }}
+          OPENU60_FORK_PUBLIC_KEY: ${{ vars.OPENU60_FORK_PUBLIC_KEY }}
+          CARGO_ENCODED_RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          cargo build --release --locked --target aarch64-unknown-linux-musl -p zte-agent
+          cargo build --release --locked --target aarch64-unknown-linux-musl -p openu60-screen --bin openu60-screen
+
+      - name: Stage router payload
+        run: |
+          mkdir -p dist-release/router dist-release/payload dist-release/installer
+          cp target/aarch64-unknown-linux-musl/release/zte-agent dist-release/router/zte-agent-intl-b${{ inputs.build_number }}
+          cp target/aarch64-unknown-linux-musl/release/openu60-screen dist-release/router/openu60-screen-b${{ inputs.build_number }}
+          for f in zte-agent-run.sh wifi_uplink.sh wifi_uplink_dhcp.sh; do
+            cp "scripts/u60/device/$f" "dist-release/router/${f%.sh}-b${{ inputs.build_number }}.sh"
+            cp "scripts/u60/device/$f" "dist-release/payload/$f"
+          done
+          cp target/aarch64-unknown-linux-musl/release/zte-agent dist-release/payload/zte-agent
+          cp target/aarch64-unknown-linux-musl/release/openu60-screen dist-release/payload/openu60-screen
+          cp scripts/u60/device/openu60-netinstall.sh dist-release/router/openu60-netinstall.sh
+
+      - name: Test desktop installer crate
+        working-directory: desktop/openu60-installer
+        env:
+          OPENU60_PAYLOAD: ${{ github.workspace }}/dist-release/payload
+          OPENU60_FORK_REPO: ${{ github.repository }}
+        run: cargo test --locked
+
+      - name: Build Windows & Linux installers
+        working-directory: desktop/openu60-installer
+        env:
+          CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER: i686-w64-mingw32-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          OPENU60_PAYLOAD: ${{ github.workspace }}/dist-release/payload
+          OPENU60_VERSION: ${{ steps.meta.outputs.fork_version }}
+          OPENU60_FORK_REPO: ${{ github.repository }}
+          CARGO_ENCODED_RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          cargo build --release --locked --target i686-pc-windows-gnu
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          cp target/i686-pc-windows-gnu/release/openu60-installer.exe ../../dist-release/installer/OpenU60-Installer-Windows.exe
+          cp target/x86_64-unknown-linux-musl/release/openu60-installer ../../dist-release/installer/OpenU60-Installer-Linux-x64
+
+      - name: Upload router payload & partial artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-win
+          path: dist-release/
+
+  build-macos:
+    name: Build macOS Installer (arm64)
+    runs-on: macos-latest
+    needs: verify-and-build-linux-win
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download staged payload
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-win
+          path: dist-release
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build macOS installer
+        working-directory: desktop/openu60-installer
+        env:
+          OPENU60_PAYLOAD: ${{ github.workspace }}/dist-release/payload
+          OPENU60_VERSION: ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
+          OPENU60_FORK_REPO: ${{ github.repository }}
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          mkdir -p ../../dist-release/macos
+          ./mac_zip.sh target/aarch64-apple-darwin/release/openu60-installer ../../dist-release/macos
+
+      - name: Upload macOS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist-release/macos/*.zip
+
+  publish:
+    name: Generate Checksums & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [verify-and-build-linux-win, build-macos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-win
+          path: dist-release
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: dist-release/installer
+
+      - name: Generate fork-manifest.json, SHA256SUMS, and optional signature
+        env:
+          FORK_VER: ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
+          TAG: ${{ needs.verify-and-build-linux-win.outputs.tag_name }}
+          BUILD_NUM: ${{ inputs.build_number }}
+          BUILD_DATE: ${{ needs.verify-and-build-linux-win.outputs.build_date }}
+          GH_REPO: ${{ github.repository }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_PL: ${{ inputs.notes_pl }}
+          NOTES_ZH: ${{ inputs.notes_zh }}
+          SIGNING_KEY: ${{ secrets.OPENU60_SIGNING_KEY }}
+        run: |
+          mkdir -p dist-publish
+          cp dist-release/router/* dist-publish/
+          cp dist-release/installer/* dist-publish/
+
+          python3 - <<'PY'
+          import hashlib, json, os
+          pub = "dist-publish"
+          tag = os.environ["TAG"]
+          repo = os.environ["GH_REPO"]
+          b = os.environ["BUILD_NUM"]
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def entry(name, fname):
+              p = os.path.join(pub, fname)
+              data = open(p, "rb").read()
+              return {
+                  "name": name,
+                  "url": f"{base}/{fname}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+
+          files = [
+              entry("zte-agent", f"zte-agent-intl-b{b}"),
+              entry("openu60-screen", f"openu60-screen-b{b}"),
+              entry("zte-agent-run.sh", f"zte-agent-run-b{b}.sh"),
+              entry("wifi_uplink.sh", f"wifi_uplink-b{b}.sh"),
+              entry("wifi_uplink_dhcp.sh", f"wifi_uplink_dhcp-b{b}.sh"),
+          ]
+          manifest = {
+              "build": int(b),
+              "version": os.environ["FORK_VER"],
+              "upstream_version": "${{ inputs.upstream_version }}",
+              "upstream_sha": "${{ needs.verify-and-build-linux-win.outputs.upstream_sha }}",
+              "channel": "intl",
+              "date": os.environ["BUILD_DATE"],
+              "notes": {
+                  "en-US": os.environ["NOTES_EN"],
+                  "pl-PL": os.environ["NOTES_PL"],
+                  "zh-CN": os.environ["NOTES_ZH"],
+                  "zh-Hans": os.environ["NOTES_ZH"],
+              },
+              "channels": {
+                  "intl": files,
+              },
+          }
+          with open(os.path.join(pub, "fork-manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+
+          if [ -n "${SIGNING_KEY:-}" ]; then
+            printf '%s\n' "$SIGNING_KEY" > /tmp/signing_key.pem
+            openssl pkeyutl -sign -inkey /tmp/signing_key.pem -rawin -in dist-publish/fork-manifest.json -out /tmp/manifest.sig.bin
+            base64 < /tmp/manifest.sig.bin | tr -d '\n' > dist-publish/fork-manifest.json.sig
+            rm -f /tmp/signing_key.pem /tmp/manifest.sig.bin
+          fi
+
+          (cd dist-publish && sha256sum * > SHA256SUMS)
+
+      - name: Compose release notes
+        env:
+          FORK_VER: ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
+          TAG: ${{ needs.verify-and-build-linux-win.outputs.tag_name }}
+          UPSTREAM_VER: ${{ inputs.upstream_version }}
+          UPSTREAM_SHA: ${{ needs.verify-and-build-linux-win.outputs.upstream_sha }}
+          BUILD_DATE: ${{ needs.verify-and-build-linux-win.outputs.build_date }}
+          BUILD_NUM: ${{ inputs.build_number }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_PL: ${{ inputs.notes_pl }}
+          NOTES_ZH: ${{ inputs.notes_zh }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          CHECKSUMS=$(cat dist-publish/SHA256SUMS)
+          cat > /tmp/release_notes.md <<EOF
+          > **Unofficial Community Distribution — OpenU60 International**
+          > This is an independent multilingual community fork based on [Yakultt-t/openu60](https://github.com/Yakultt-t/openu60), **not** an official release from the upstream author. Preserves the original MIT license and copyrights.
+
+          ## Release Information
+
+          | Field | Value |
+          |---|---|
+          | **Fork Version** | \`OpenU60 International ${FORK_VER}\` (build ${BUILD_NUM}) |
+          | **Git Tag** | \`${TAG}\` |
+          | **Upstream Base** | \`${UPSTREAM_VER}\` (commit \`${UPSTREAM_SHA}\`) |
+          | **Build Date** | ${BUILD_DATE} |
+          | **Supported Hardware** | ZTE U60 Pro (\`MU5250\`, \`MU5250_HW1.0\`) |
+          | **Tested Firmware** | \`STD_PL_MU5250V1.0.0B02\` (European international firmware) |
+          | **Supported Languages** | English (\`en-US\`, default), Polski (\`pl-PL\`), 简体中文 (\`zh-CN\`) |
+
+          ## Changelog & Localization
+
+          - **EN**: ${NOTES_EN}
+          - **PL**: ${NOTES_PL}
+          - **ZH**: ${NOTES_ZH}
+
+          ## Upgrade Instructions
+
+          1. **From Web Admin (recommended)**: Open \`http://192.168.0.1:9090\` → **Device** → **Software Update**, check for updates and confirm installation. Language preferences and agent password are preserved.
+          2. **From Desktop Installer**: Download \`OpenU60-Installer-Windows.exe\`, \`OpenU60-Installer-macOS-arm64.zip\`, or \`OpenU60-Installer-Linux-x64\`, connect over USB, and choose **Install / Update OpenU60**.
+          3. **No ZTE firmware modification**: This release updates only \`zte-agent\`, \`openu60-screen\`, and helper scripts in \`/data\`. Original ZTE firmware, modem, and partitions remain untouched.
+
+          ## SHA-256 Checksums
+
+          \`\`\`
+          ${CHECKSUMS}
+          \`\`\`
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify-and-build-linux-win.outputs.tag_name }}
+          name: OpenU60 International ${{ needs.verify-and-build-linux-win.outputs.fork_version }}
+          body_path: /tmp/release_notes.md
+          prerelease: ${{ inputs.prerelease }}
+          files: dist-publish/*

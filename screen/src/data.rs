@@ -277,9 +277,9 @@ fn run(status: Arc<Mutex<Status>>) {
             update.push(Box::new(move |s: &mut Status| {
                 s.call = pick.map(|c| {
                     let state = match c["stat"].as_str().unwrap_or("") {
-                        "incoming" | "waiting" => "来电",
-                        "active" | "held" => "通话中",
-                        _ => "呼出",
+                        "incoming" | "waiting" => crate::model::CallState::Incoming,
+                        "active" | "held" => crate::model::CallState::Active,
+                        _ => crate::model::CallState::Outgoing,
                     };
                     let number = c["number"].as_str().unwrap_or("").to_string();
                     let since = match &s.call {
@@ -321,7 +321,7 @@ fn run(status: Arc<Mutex<Status>>) {
                     s.net_type = match nt {
                         "LTE" | "LTE-A" | "LTE_CA" => "4G".into(),
                         "NR" | "SA" | "NSA" | "ENDC" | "NR5G" => "5G".into(),
-                        "" | "NO_SERVICE" | "NoService" => "无服务".into(),
+                        "" | "NO_SERVICE" | "NoService" => "NO_SERVICE".into(),
                         other if other.contains("NR") => "5G".into(),
                         other => other.to_string(),
                     };
@@ -433,7 +433,7 @@ fn run(status: Arc<Mutex<Status>>) {
                 let c2 = num(&w["clients_2g"]).unwrap_or(0.0) as u32;
                 update.push(Box::new(move |s: &mut Status| {
                     s.clients = clients;
-                    s.clients_band = if c5 > 0 && c2 > 0 { "2.4G 和 5G".into() } else if c5 > 0 { "5G".into() } else { "2.4G".into() };
+                    s.clients_band = if c5 > 0 && c2 > 0 { "both".into() } else if c5 > 0 { "5G".into() } else { "2.4G".into() };
                 }));
             }
             if let Some(w) = api.get("/api/wifi/wan/status") {
@@ -505,9 +505,9 @@ fn run(status: Arc<Mutex<Status>>) {
                     s.remote_mode = if conns.is_empty() {
                         String::new()
                     } else if conns.iter().any(|c| c["path"].as_str() == Some("direct")) {
-                        "远程·直连".into()
+                        "direct".into()
                     } else {
-                        "远程·转发".into()
+                        "relay".into()
                     };
                 }));
             }

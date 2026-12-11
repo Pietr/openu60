@@ -18,6 +18,7 @@ import {
 import { api, getToken } from '../lib/api'
 import { useAsync, usePolledData } from '../lib/hooks'
 import { fmtBytes, fmtTime, num, num0 } from '../lib/format'
+import { useI18n } from '../i18n'
 import {
   Card,
   Badge,
@@ -90,6 +91,7 @@ interface AtEntry {
 const QUICK_AT = ['AT', 'ATI', 'AT+CSQ', 'AT+COPS?', 'AT+CPIN?', 'AT+CGSN', 'AT+CGDCONT?']
 
 function AtTerminal() {
+  const { t } = useI18n()
   const port = useAsync<{ port: string | null; available: boolean }>(() => api.get('/api/at/port'))
   const [cmd, setCmd] = useState('')
   const [timeoutSec, setTimeoutSec] = useState(5)
@@ -108,7 +110,7 @@ function AtTerminal() {
       const r = await api.post('/api/at/send', { command, timeout: timeoutSec })
       pushEntry({
         command: r.command ?? command,
-        response: r.response || '(无响应)',
+        response: r.response || t('tools.atNoResp'),
         isError: false,
         elapsedMs: num(r.elapsed_ms),
         port: r.port ?? '',
@@ -132,26 +134,26 @@ function AtTerminal() {
 
   return (
     <Card
-      title="AT 终端"
+      title={t('tools.tabAt')}
       icon={<Terminal size={15} />}
       extra={
         <div className="flex items-center gap-2">
           {port.data ? (
             <Badge tone={port.data.available ? 'green' : 'red'}>
-              <span className="font-mono">{port.data.available ? port.data.port : '端口不可用'}</span>
+              <span className="font-mono">{port.data.available ? port.data.port : t('tools.atPortUnavail')}</span>
             </Badge>
           ) : (
-            <Badge>检测中…</Badge>
+            <Badge>{t('tools.atDetecting')}</Badge>
           )}
           {history.length > 0 && (
             <Button size="sm" variant="ghost" icon={<Eraser size={13} />} onClick={() => setHistory([])}>
-              清空
+              {t('common.clear')}
             </Button>
           )}
         </div>
       }
     >
-      {/* 快捷命令 */}
+      {/* quick AT */}
       <div className="mb-3 flex flex-wrap gap-1.5">
         {QUICK_AT.map((c) => (
           <button
@@ -165,35 +167,35 @@ function AtTerminal() {
         ))}
       </div>
 
-      {/* 输入行 */}
+      {/* input row */}
       <div className="mb-3 flex gap-2">
         <Input
           value={cmd}
           onChange={(e) => setCmd(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && send()}
-          placeholder="输入 AT 命令，如 ATI"
+          placeholder={t('tools.atPh')}
           className="flex-1 font-mono"
         />
         <Select
           value={timeoutSec}
           onChange={(e) => setTimeoutSec(Number(e.target.value))}
           className="w-24 shrink-0"
-          title="超时（秒）"
+          title={t('tools.atTimeout')}
         >
           {[1, 3, 5, 10, 15, 30].map((s) => (
             <option key={s} value={s}>
-              {s} 秒
+              {t('tools.atSec', { n: s })}
             </option>
           ))}
         </Select>
         <Button icon={<Send size={13} />} loading={sending} disabled={!cmd.trim()} onClick={() => send()}>
-          发送
+          {t('common.send')}
         </Button>
       </div>
 
-      {/* 历史记录（新消息在上） */}
+      {/* history */}
       {history.length === 0 ? (
-        <EmptyState text="尚未发送命令" icon={<Terminal size={20} />} />
+        <EmptyState text={t('tools.atEmpty')} icon={<Terminal size={20} />} />
       ) : (
         <div className="max-h-96 space-y-2 overflow-y-auto">
           {history.map((e) => (
@@ -230,17 +232,23 @@ function AtTerminal() {
 
 /* ================= 2. 网速测试 ================= */
 
-const SPEED_PHASE: Record<string, string> = {
-  idle: '空闲',
-  latency: '延迟测试',
-  download: '下行测试',
-  upload: '上行测试',
-  complete: '已完成',
-  cancelled: '已取消',
-  error: '出错',
+const SPEED_PHASE_KEYS: Record<string, string> = {
+  idle: 'tools.spPhase.idle',
+  latency: 'tools.spPhase.latency',
+  download: 'tools.spPhase.download',
+  upload: 'tools.spPhase.upload',
+  complete: 'tools.spPhase.complete',
+  cancelled: 'tools.spPhase.cancelled',
+  error: 'tools.spPhase.error',
+}
+
+function speedPhaseLabel(phase: string, t: (k: string) => string): string {
+  const k = SPEED_PHASE_KEYS[phase]
+  return k ? t(k) : phase
 }
 
 function SpeedTestPanel() {
+  const { t } = useI18n()
   const servers = useAsync<any[]>(() => api.get('/api/speedtest/servers'))
   const prog = usePolledData<any>(() => api.get('/api/speedtest/progress'), 1000)
   const [serverId, setServerId] = useState('')
@@ -254,7 +262,7 @@ function SpeedTestPanel() {
     setActing(true)
     try {
       await api.post('/api/speedtest/start', serverId ? { server_id: Number(serverId) } : {})
-      toast.success('测速已开始')
+      toast.success(t('tools.spStarted'))
       prog.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -267,7 +275,7 @@ function SpeedTestPanel() {
     setActing(true)
     try {
       await api.post('/api/speedtest/stop')
-      toast.success('已请求停止')
+      toast.success(t('tools.spStopReq'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -277,9 +285,9 @@ function SpeedTestPanel() {
 
   return (
     <Card
-      title="网速测试"
+      title={t('tools.tabSpeed')}
       icon={<Gauge size={15} />}
-      extra={<Badge tone={running ? 'brand' : 'slate'}>{SPEED_PHASE[phase] ?? phase}</Badge>}
+      extra={<Badge tone={running ? 'brand' : 'slate'}>{speedPhaseLabel(phase, t)}</Badge>}
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Select
@@ -288,32 +296,32 @@ function SpeedTestPanel() {
           disabled={running}
           className="min-w-0 flex-1"
         >
-          <option value="">自动选择服务器</option>
+          <option value="">{t('tools.spAutoSrv')}</option>
           {(servers.data ?? []).map((s: any) => (
             <option key={s.id} value={s.id}>
-              {s.sponsor} - {s.name}（{s.country}）
+              {s.sponsor} - {s.name} ({s.country})
             </option>
           ))}
         </Select>
         {running ? (
           <Button variant="danger" icon={<Square size={13} />} loading={acting} onClick={stop}>
-            停止
+            {t('common.stop')}
           </Button>
         ) : (
           <Button icon={<Play size={13} />} loading={acting} onClick={start}>
-            开始测速
+            {t('tools.spStart')}
           </Button>
         )}
       </div>
 
-      {servers.error && <ErrorBox error={`服务器列表加载失败：${servers.error}`} onRetry={servers.refresh} />}
+      {servers.error && <ErrorBox error={t('tools.spServerFail', { err: servers.error })} onRetry={servers.refresh} />}
 
       {p && phase !== 'idle' && (
         <div className="space-y-3">
           <div>
             <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
               <span className="truncate">
-                {p.server ? `服务器：${p.server}` : SPEED_PHASE[phase] ?? phase}
+                {p.server ? t('tools.spServer', { srv: p.server }) : speedPhaseLabel(phase, t)}
               </span>
               <span className="tabular shrink-0">{num0(p.progress)}%</span>
             </div>
@@ -325,26 +333,26 @@ function SpeedTestPanel() {
               <div className="tabular text-3xl font-bold text-brand-500">
                 {num0(p.live_speed_mbps).toFixed(1)}
               </div>
-              <div className="text-xs text-slate-400">Mbps · {SPEED_PHASE[phase]}</div>
+              <div className="text-xs text-slate-400">Mbps · {speedPhaseLabel(phase, t)}</div>
             </div>
           )}
 
           <div className="grid grid-cols-3 gap-2">
             <ResultBox
-              label="延迟"
+              label={t('tools.spLatency')}
               value={p.ping_ms != null ? num0(p.ping_ms).toFixed(0) : '--'}
               unit="ms"
-              sub={p.jitter_ms != null ? `抖动 ${num0(p.jitter_ms).toFixed(1)}ms` : undefined}
+              sub={p.jitter_ms != null ? t('tools.spJitter', { ms: num0(p.jitter_ms).toFixed(1) }) : undefined}
             />
             <ResultBox
-              label="下行"
+              label={t('dash.rx')}
               value={p.download_mbps != null ? num0(p.download_mbps).toFixed(1) : '--'}
               unit="Mbps"
               tone="brand"
               sub={p.download_bytes ? fmtBytes(num0(p.download_bytes)) : undefined}
             />
             <ResultBox
-              label="上行"
+              label={t('dash.tx')}
               value={p.upload_mbps != null ? num0(p.upload_mbps).toFixed(1) : '--'}
               unit="Mbps"
               tone="green"
@@ -354,34 +362,35 @@ function SpeedTestPanel() {
 
           {phase === 'error' && (
             <p className="flex items-center gap-1.5 text-xs text-red-500">
-              <AlertTriangle size={13} /> {p.error || '测速失败'}
+              <AlertTriangle size={13} /> {p.error || t('tools.spFailed')}
             </p>
           )}
         </div>
       )}
-      {!p && !prog.error && <Spinner text="读取测速状态…" />}
+      {!p && !prog.error && <Spinner text={t('tools.spLoading')} />}
       {prog.error && !p && <ErrorBox error={prog.error} onRetry={prog.refresh} />}
     </Card>
   )
 }
 
-/* ================= 3. LAN 测速 ================= */
+/* ================= 3. LAN Test ================= */
 
 type LanPhase = 'idle' | 'ping' | 'download' | 'upload' | 'complete' | 'error'
 
-const LAN_PHASE: Record<LanPhase, string> = {
-  idle: '空闲',
-  ping: '延迟测试',
-  download: '下行测试',
-  upload: '上行测试',
-  complete: '已完成',
-  error: '出错',
+const LAN_PHASE_KEYS: Record<LanPhase, string> = {
+  idle: 'tools.spPhase.idle',
+  ping: 'tools.spPhase.latency',
+  download: 'tools.spPhase.download',
+  upload: 'tools.spPhase.upload',
+  complete: 'tools.spPhase.complete',
+  error: 'tools.spPhase.error',
 }
 
 const LAN_DL_SIZE = 20 * 1024 * 1024 // 20 MB
 const LAN_UL_SIZE = 10 * 1024 * 1024 // 10 MB
 
 function LanTestPanel() {
+  const { t } = useI18n()
   const [phase, setPhase] = useState<LanPhase>('idle')
   const [pingMs, setPingMs] = useState<number | null>(null)
   const [downMbps, setDownMbps] = useState<number | null>(null)
@@ -405,13 +414,12 @@ function LanTestPanel() {
     const ac = new AbortController()
     abortRef.current = ac
     try {
-      // --- Ping：8 次取中位数 ---
       setPhase('ping')
       const rtts: number[] = []
       for (let i = 0; i < 8; i++) {
         const t0 = performance.now()
         const r = await fetch('/api/lan/ping', { headers: authHeaders(), signal: ac.signal })
-        if (!r.ok) throw new Error(`ping 失败 (${r.status})`)
+        if (!r.ok) throw new Error(t('api.requestFailed', { status: r.status }))
         await r.arrayBuffer()
         rtts.push(performance.now() - t0)
         setPct(((i + 1) / 8) * 20)
@@ -419,14 +427,13 @@ function LanTestPanel() {
       rtts.sort((a, b) => a - b)
       setPingMs(Math.round(rtts[rtts.length >> 1] * 10) / 10)
 
-      // --- 下行：流式读取计时 ---
       setPhase('download')
       setLive(0)
       const resp = await fetch(`/api/lan/download?size=${LAN_DL_SIZE}`, {
         headers: authHeaders(),
         signal: ac.signal,
       })
-      if (!resp.ok || !resp.body) throw new Error(`下载失败 (${resp.status})`)
+      if (!resp.ok || !resp.body) throw new Error(t('api.requestFailed', { status: resp.status }))
       const reader = resp.body.getReader()
       let received = 0
       const dlStart = performance.now()
@@ -445,7 +452,6 @@ function LanTestPanel() {
       const dlSecs = (performance.now() - dlStart) / 1000
       setDownMbps(Math.round(((received * 8) / dlSecs / 1e6) * 100) / 100)
 
-      // --- 上行：POST 随机数据 ---
       setPhase('upload')
       setLive(0)
       setPct(70)
@@ -466,21 +472,21 @@ function LanTestPanel() {
         const j = await ures.json()
         serverMbps = num(j?.data?.mbps)
       } catch {
-        /* 忽略非 JSON 响应 */
+        /* ignore non-JSON */
       }
-      if (!ures.ok) throw new Error(`上传失败 (${ures.status})`)
+      if (!ures.ok) throw new Error(t('api.requestFailed', { status: ures.status }))
       setUpMbps(serverMbps ?? Math.round(((LAN_UL_SIZE * 8) / ulSecs / 1e6) * 100) / 100)
       setPct(100)
       setPhase('complete')
-      toast.success('LAN 测速完成')
+      toast.success(t('tools.lanDone'))
     } catch (e: any) {
       if (e?.name === 'AbortError') {
         setPhase('idle')
         setPct(0)
       } else {
-        setErr(e?.message || '测试失败')
+        setErr(e?.message || t('tools.lanFailed'))
         setPhase('error')
-        toast.error(e?.message || '测试失败')
+        toast.error(e?.message || t('tools.lanFailed'))
       }
     } finally {
       setLive(0)
@@ -490,19 +496,19 @@ function LanTestPanel() {
 
   return (
     <Card
-      title="LAN 测速"
+      title={t('tools.tabLan')}
       icon={<ArrowDownUp size={15} />}
-      extra={<Badge tone={running ? 'brand' : 'slate'}>{LAN_PHASE[phase]}</Badge>}
+      extra={<Badge tone={running ? 'brand' : 'slate'}>{t(LAN_PHASE_KEYS[phase])}</Badge>}
     >
       <div className="mb-3 flex items-center justify-between gap-2">
-        <p className="text-xs text-slate-400">测试设备到本机的局域网吞吐量（下行 20MB · 上行 10MB）</p>
+        <p className="text-xs text-slate-400">{t('tools.lanDesc')}</p>
         {running ? (
           <Button variant="danger" icon={<Square size={13} />} onClick={() => abortRef.current?.abort()}>
-            停止
+            {t('common.stop')}
           </Button>
         ) : (
           <Button icon={<Play size={13} />} onClick={run}>
-            开始测试
+            {t('tools.lanStart')}
           </Button>
         )}
       </div>
@@ -510,7 +516,7 @@ function LanTestPanel() {
       {(running || phase === 'complete') && (
         <div className="mb-3">
           <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
-            <span>{LAN_PHASE[phase]}</span>
+            <span>{t(LAN_PHASE_KEYS[phase])}</span>
             <span className="tabular">{pct.toFixed(0)}%</span>
           </div>
           <Progress value={pct} />
@@ -523,9 +529,9 @@ function LanTestPanel() {
       )}
 
       <div className="grid grid-cols-3 gap-2">
-        <ResultBox label="延迟" value={pingMs != null ? pingMs.toFixed(1) : '--'} unit="ms" />
-        <ResultBox label="下行" value={downMbps != null ? downMbps.toFixed(1) : '--'} unit="Mbps" tone="brand" />
-        <ResultBox label="上行" value={upMbps != null ? upMbps.toFixed(1) : '--'} unit="Mbps" tone="green" />
+        <ResultBox label={t('tools.spLatency')} value={pingMs != null ? pingMs.toFixed(1) : '--'} unit="ms" />
+        <ResultBox label={t('dash.rx')} value={downMbps != null ? downMbps.toFixed(1) : '--'} unit="Mbps" tone="brand" />
+        <ResultBox label={t('dash.tx')} value={upMbps != null ? upMbps.toFixed(1) : '--'} unit="Mbps" tone="green" />
       </div>
 
       {err && (
@@ -569,11 +575,11 @@ interface Job {
 }
 
 /** 动作模板（对齐 iOS ActionTemplate） */
-const TEMPLATES = [
-  { key: 'custom', label: '自定义请求', method: 'POST', path: '', body: '', restoreBody: '' },
+const TEMPLATES_DEF = [
+  { key: 'custom', labelKey: 'tools.tplCustom', method: 'POST', path: '', body: '', restoreBody: '' },
   {
     key: 'airplane',
-    label: '飞行模式 开/关',
+    labelKey: 'tools.tplAirplane',
     method: 'POST',
     path: '/api/modem/airplane',
     body: '{"operate_mode":"LPM"}',
@@ -581,7 +587,7 @@ const TEMPLATES = [
   },
   {
     key: 'data',
-    label: '移动数据 关/开',
+    labelKey: 'tools.tplData',
     method: 'PUT',
     path: '/api/modem/data',
     body: '{"cid":1,"enable":0,"connect_status":"disconnected"}',
@@ -589,16 +595,16 @@ const TEMPLATES = [
   },
   {
     key: 'guest',
-    label: '访客 WiFi 关/开',
+    labelKey: 'tools.tplGuest',
     method: 'PUT',
     path: '/api/wifi/guest',
     body: '{"guest_disabled_2g":"1","guest_disabled_5g":"1"}',
     restoreBody: '{"guest_disabled_2g":"0","guest_disabled_5g":"0"}',
   },
-  { key: 'reboot', label: '重启设备', method: 'POST', path: '/api/device/reboot', body: '', restoreBody: '' },
+  { key: 'reboot', labelKey: 'tools.tplReboot', method: 'POST', path: '/api/device/reboot', body: '', restoreBody: '' },
   {
     key: 'powersave',
-    label: '省电模式 开/关',
+    labelKey: 'tools.tplPowerSave',
     method: 'PUT',
     path: '/api/device/power-save',
     body: '{"deviceInfoList":{"power_saver_mode":"1"}}',
@@ -606,25 +612,32 @@ const TEMPLATES = [
   },
 ]
 
-const DAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] // 0=周一（后端约定）
+const DAY_KEYS = [
+  'tools.schDay0',
+  'tools.schDay1',
+  'tools.schDay2',
+  'tools.schDay3',
+  'tools.schDay4',
+  'tools.schDay5',
+  'tools.schDay6',
+]
 
-function scheduleText(s: JobSchedule): string {
-  if (s.type === 'once') return `${fmtTime(s.at, true)} 执行一次`
+function scheduleText(s: JobSchedule, t: (k: string, p?: Record<string, string | number>) => string): string {
+  if (s.type === 'once') return t('tools.schOnceAt', { time: fmtTime(s.at, true) })
   const days = [...(s.days ?? [])].sort((a, b) => a - b)
   let d: string
-  if (days.length === 7) d = '每天'
-  else if (days.join(',') === '0,1,2,3,4') d = '工作日'
-  else if (days.join(',') === '5,6') d = '周末'
-  else d = days.map((i) => DAY_NAMES[i] ?? `${i}`).join(' ')
+  if (days.length === 7) d = t('tools.schEveryday')
+  else if (days.join(',') === '0,1,2,3,4') d = t('tools.schWeekdays')
+  else if (days.join(',') === '5,6') d = t('tools.schWeekends')
+  else d = days.map((i) => (DAY_KEYS[i] ? t(DAY_KEYS[i]) : `${i}`)).join(' ')
   return `${d} ${s.time}`
 }
 
-function templateLabel(j: Job): string | null {
-  const t = TEMPLATES.find((t) => t.key !== 'custom' && t.method === j.action.method && t.path === j.action.path)
-  return t ? t.label : null
+function templateLabel(j: Job, t: (k: string) => string): string | null {
+  const tpl = TEMPLATES_DEF.find((tpl) => tpl.key !== 'custom' && tpl.method === j.action.method && tpl.path === j.action.path)
+  return tpl ? t(tpl.labelKey) : null
 }
 
-/** unix 秒 → datetime-local 输入框值 */
 function toLocalInput(tsSecs: number): string {
   const d = new Date(tsSecs * 1000)
   const p = (n: number) => String(n).padStart(2, '0')
@@ -647,7 +660,7 @@ interface JobForm {
 }
 
 function blankForm(): JobForm {
-  const t = TEMPLATES[1]
+  const t = TEMPLATES_DEF[1]
   return {
     name: '',
     template: t.key,
@@ -665,7 +678,7 @@ function blankForm(): JobForm {
 }
 
 function formFromJob(j: Job): JobForm {
-  const t = TEMPLATES.find((t) => t.key !== 'custom' && t.method === j.action.method && t.path === j.action.path)
+  const t = TEMPLATES_DEF.find((t) => t.key !== 'custom' && t.method === j.action.method && t.path === j.action.path)
   const base = blankForm()
   return {
     name: j.name,
@@ -684,6 +697,7 @@ function formFromJob(j: Job): JobForm {
 }
 
 function SchedulerPanel() {
+  const { t } = useI18n()
   const jobs = useAsync<Job[]>(() => api.get('/api/scheduler/jobs'))
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Job | null>(null)
@@ -696,15 +710,15 @@ function SchedulerPanel() {
   const set = <K extends keyof JobForm>(k: K, v: JobForm[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const applyTemplate = (key: string) => {
-    const t = TEMPLATES.find((t) => t.key === key)
-    if (!t) return
+    const tpl = TEMPLATES_DEF.find((tpl) => tpl.key === key)
+    if (!tpl) return
     setForm((f) => ({
       ...f,
       template: key,
-      method: t.method,
-      path: t.path,
-      bodyText: t.body,
-      restoreBodyText: t.restoreBody,
+      method: tpl.method,
+      path: tpl.path,
+      bodyText: tpl.body,
+      restoreBodyText: tpl.restoreBody,
     }))
   }
 
@@ -733,26 +747,26 @@ function SchedulerPanel() {
   }
 
   const submit = async () => {
-    if (!form.name.trim()) return toast.error('请输入任务名称')
-    if (!form.path.trim().startsWith('/api/')) return toast.error('请求路径需以 /api/ 开头')
+    if (!form.name.trim()) return toast.error(t('tools.schNeedName'))
+    if (!form.path.trim().startsWith('/api/')) return toast.error(t('tools.schNeedPath'))
 
     let body: any
     if (form.bodyText.trim()) {
       try {
         body = JSON.parse(form.bodyText)
       } catch {
-        return toast.error('动作 Body 不是合法 JSON')
+        return toast.error(t('tools.schBadBody'))
       }
     }
 
     let schedule: JobSchedule
     if (form.scheduleType === 'once') {
       const ts = new Date(form.onceAt).getTime()
-      if (!form.onceAt || isNaN(ts)) return toast.error('请选择执行时间')
+      if (!form.onceAt || isNaN(ts)) return toast.error(t('tools.schNeedTime'))
       schedule = { type: 'once', at: Math.floor(ts / 1000) }
     } else {
-      if (!/^\d{2}:\d{2}$/.test(form.time)) return toast.error('请输入执行时间')
-      if (form.days.length === 0) return toast.error('请至少选择一天')
+      if (!/^\d{2}:\d{2}$/.test(form.time)) return toast.error(t('tools.schNeedTime'))
+      if (form.days.length === 0) return toast.error(t('tools.schNeedDay'))
       schedule = { type: 'recurring', time: form.time, days: [...form.days].sort((a, b) => a - b) }
     }
 
@@ -763,7 +777,7 @@ function SchedulerPanel() {
         try {
           rb = JSON.parse(form.restoreBodyText)
         } catch {
-          return toast.error('恢复 Body 不是合法 JSON')
+          return toast.error(t('tools.schBadRestoreBody'))
         }
       }
       restore = { time: form.restoreTime, ...(rb !== undefined ? { body: rb } : {}) }
@@ -780,10 +794,10 @@ function SchedulerPanel() {
     try {
       if (editing) {
         await api.put('/api/scheduler/jobs', { id: editing.id, enabled: editing.enabled, ...payload })
-        toast.success('任务已更新')
+        toast.success(t('tools.schUpdated'))
       } else {
         await api.post('/api/scheduler/jobs', payload)
-        toast.success('任务已创建')
+        toast.success(t('tools.schCreated'))
       }
       setModalOpen(false)
       jobs.refresh()
@@ -799,7 +813,7 @@ function SchedulerPanel() {
     setDeleteLoading(true)
     try {
       await api.delete('/api/scheduler/jobs', { id: deleting.id })
-      toast.success('任务已删除')
+      toast.success(t('tools.schDeleted'))
       setDeleting(null)
       jobs.refresh()
     } catch (e: any) {
@@ -814,15 +828,15 @@ function SchedulerPanel() {
   return (
     <>
       <Card
-        title="定时任务"
+        title={t('tools.schTitle')}
         icon={<CalendarClock size={15} />}
         extra={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={jobs.refresh} title="刷新">
+            <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={jobs.refresh} title={t('common.refresh')}>
               {''}
             </Button>
             <Button size="sm" icon={<Plus size={13} />} onClick={openCreate}>
-              新建任务
+              {t('tools.schNew')}
             </Button>
           </div>
         }
@@ -832,11 +846,11 @@ function SchedulerPanel() {
         ) : jobs.error && list.length === 0 ? (
           <ErrorBox error={jobs.error} onRetry={jobs.refresh} />
         ) : list.length === 0 ? (
-          <EmptyState text="暂无定时任务，点击右上角新建" icon={<CalendarClock size={20} />} />
+          <EmptyState text={t('tools.schEmpty')} icon={<CalendarClock size={20} />} />
         ) : (
           <div className="space-y-2">
             {list.map((j) => {
-              const tpl = templateLabel(j)
+              const tpl = templateLabel(j, t)
               return (
                 <div
                   key={j.id}
@@ -846,21 +860,21 @@ function SchedulerPanel() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-slate-800 dark:text-slate-100">{j.name}</span>
                       <Badge tone={j.schedule.type === 'recurring' ? 'blue' : 'slate'}>
-                        {j.schedule.type === 'recurring' ? '周期' : '单次'}
+                        {j.schedule.type === 'recurring' ? t('tools.schRecurring') : t('tools.schOnce')}
                       </Badge>
                       {tpl && <Badge tone="brand">{tpl}</Badge>}
-                      {!j.enabled && <Badge>已停用</Badge>}
+                      {!j.enabled && <Badge>{t('common.disabled')}</Badge>}
                     </div>
                     <div className="tabular mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {scheduleText(j.schedule)}
-                      {j.restore && ` · ${j.restore.time} 恢复`}
+                      {scheduleText(j.schedule, t)}
+                      {j.restore && t('tools.schRestoreAt', { time: j.restore.time })}
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-slate-400">
                       {j.action.method} {j.action.path}
                     </div>
                     {j.last_run != null && (
                       <div className="tabular mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                        <span>上次执行 {fmtTime(j.last_run, true)}</span>
+                        <span>{t('tools.schLastRun', { time: fmtTime(j.last_run, true) })}</span>
                         {j.last_status != null &&
                           (j.last_status >= 200 && j.last_status < 300 ? (
                             <Badge tone="green">{j.last_status}</Badge>
@@ -877,7 +891,7 @@ function SchedulerPanel() {
                       loading={toggling === j.id}
                       onChange={(v) => toggleJob(j, v)}
                     />
-                    <Button size="sm" variant="ghost" icon={<Pencil size={13} />} onClick={() => openEdit(j)} title="编辑" >
+                    <Button size="sm" variant="ghost" icon={<Pencil size={13} />} onClick={() => openEdit(j)} title={t('common.edit')}>
                       {''}
                     </Button>
                     <Button
@@ -885,7 +899,7 @@ function SchedulerPanel() {
                       variant="ghost"
                       icon={<Trash2 size={13} />}
                       onClick={() => setDeleting(j)}
-                      title="删除"
+                      title={t('common.delete')}
                     >
                       {''}
                     </Button>
@@ -897,40 +911,39 @@ function SchedulerPanel() {
         )}
       </Card>
 
-      {/* 新建 / 编辑 */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? '编辑任务' : '新建任务'}
+        title={editing ? t('tools.schEditTitle') : t('tools.schNewTitle')}
         wide
         footer={
           <>
             <Button variant="secondary" onClick={() => setModalOpen(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button loading={saving} onClick={submit}>
-              保存
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <Field label="任务名称">
-            <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="如：夜间开启飞行模式" />
+          <Field label={t('tools.schName')}>
+            <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder={t('tools.schNamePh')} />
           </Field>
 
-          <Field label="动作模板" hint="选择模板会自动填充请求，可再手动修改">
+          <Field label={t('tools.schTpl')} hint={t('tools.schTplHint')}>
             <Select value={form.template} onChange={(e) => applyTemplate(e.target.value)}>
-              {TEMPLATES.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label}
+              {TEMPLATES_DEF.map((tpl) => (
+                <option key={tpl.key} value={tpl.key}>
+                  {t(tpl.labelKey)}
                 </option>
               ))}
             </Select>
           </Field>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[6rem_1fr]">
-            <Field label="方法">
+            <Field label={t('tools.schMethod')}>
               <Select value={form.method} onChange={(e) => set('method', e.target.value)}>
                 {['GET', 'POST', 'PUT', 'DELETE'].map((m) => (
                   <option key={m} value={m}>
@@ -939,12 +952,12 @@ function SchedulerPanel() {
                 ))}
               </Select>
             </Field>
-            <Field label="请求路径">
+            <Field label={t('tools.schPath')}>
               <Input value={form.path} onChange={(e) => set('path', e.target.value)} placeholder="/api/..." className="font-mono" />
             </Field>
           </div>
 
-          <Field label="请求 Body（JSON，可留空）">
+          <Field label={t('tools.schBody')}>
             <textarea
               value={form.bodyText}
               onChange={(e) => set('bodyText', e.target.value)}
@@ -954,12 +967,12 @@ function SchedulerPanel() {
             />
           </Field>
 
-          <Field label="执行方式">
+          <Field label={t('tools.schType')}>
             <div className="flex gap-1 rounded-xl bg-slate-200/60 p-1 dark:bg-white/5">
               {(
                 [
-                  { key: 'recurring', label: '周期执行' },
-                  { key: 'once', label: '单次执行' },
+                  { key: 'recurring', label: t('tools.schRecurring') },
+                  { key: 'once', label: t('tools.schOnce') },
                 ] as const
               ).map((o) => (
                 <button
@@ -979,16 +992,16 @@ function SchedulerPanel() {
 
           {form.scheduleType === 'recurring' ? (
             <>
-              <Field label="执行时间">
+              <Field label={t('tools.schTime')}>
                 <Input type="time" value={form.time} onChange={(e) => set('time', e.target.value)} className="tabular w-32" />
               </Field>
-              <Field label="重复日期">
+              <Field label={t('tools.schDays')}>
                 <div className="grid grid-cols-7 gap-1">
-                  {DAY_NAMES.map((d, i) => {
+                  {DAY_KEYS.map((dk, i) => {
                     const on = form.days.includes(i)
                     return (
                       <button
-                        key={d}
+                        key={dk}
                         onClick={() =>
                           set('days', on ? form.days.filter((x) => x !== i) : [...form.days, i])
                         }
@@ -998,7 +1011,7 @@ function SchedulerPanel() {
                             : 'bg-slate-100 text-slate-500 hover:bg-slate-200 dark:bg-white/5 dark:text-slate-400 dark:hover:bg-white/10'
                         }`}
                       >
-                        {d.slice(1)}
+                        {t(dk)}
                       </button>
                     )
                   })}
@@ -1006,7 +1019,7 @@ function SchedulerPanel() {
               </Field>
             </>
           ) : (
-            <Field label="执行时间">
+            <Field label={t('tools.schTime')}>
               <Input
                 type="datetime-local"
                 value={form.onceAt}
@@ -1017,12 +1030,12 @@ function SchedulerPanel() {
           )}
 
           <div className="rounded-xl bg-slate-50 px-3 py-2 dark:bg-white/5">
-            <Field inline label="定时恢复（到点执行恢复请求）">
+            <Field inline label={t('tools.schRestoreToggle')}>
               <Toggle checked={form.restoreEnabled} onChange={(v) => set('restoreEnabled', v)} />
             </Field>
             {form.restoreEnabled && (
               <div className="mt-2 space-y-2 border-t border-slate-200/70 pt-2 dark:border-white/5">
-                <Field label="恢复时间">
+                <Field label={t('tools.schRestoreTime')}>
                   <Input
                     type="time"
                     value={form.restoreTime}
@@ -1030,7 +1043,7 @@ function SchedulerPanel() {
                     className="tabular w-32"
                   />
                 </Field>
-                <Field label="恢复 Body（JSON，可留空）">
+                <Field label={t('tools.schRestoreBody')}>
                   <textarea
                     value={form.restoreBodyText}
                     onChange={(e) => set('restoreBodyText', e.target.value)}
@@ -1044,33 +1057,33 @@ function SchedulerPanel() {
         </div>
       </Modal>
 
-      {/* 删除确认 */}
       <ConfirmModal
         open={!!deleting}
         onClose={() => setDeleting(null)}
         onConfirm={doDelete}
-        title="删除定时任务"
-        message={`确定删除任务「${deleting?.name}」吗？此操作不可撤销。`}
+        title={t('tools.schDelTitle')}
+        message={t('tools.schDelMsg', { name: deleting?.name ?? '' })}
         danger
         loading={deleteLoading}
-        confirmText="删除"
+        confirmText={t('common.delete')}
       />
     </>
   )
 }
 
-/* ================= 5. 进程管理 ================= */
+/* ================= 5. Processes ================= */
 
-const PROC_STATE: Record<string, string> = {
-  R: '运行',
-  S: '睡眠',
-  D: '等待',
-  Z: '僵尸',
-  T: '停止',
-  I: '空闲',
+const PROC_STATE_KEYS: Record<string, string> = {
+  R: 'tools.proc.R',
+  S: 'tools.proc.S',
+  D: 'tools.proc.D',
+  Z: 'tools.proc.Z',
+  T: 'tools.proc.T',
+  I: 'tools.proc.I',
 }
 
 function ProcessPanel() {
+  const { t } = useI18n()
   const top = usePolledData<any>(() => api.get('/api/system/top'), 5000)
   const [selected, setSelected] = useState<number | null>(null)
   const [killing, setKilling] = useState(false)
@@ -1083,7 +1096,7 @@ function ProcessPanel() {
     setKilling(true)
     try {
       const r = await api.post('/api/system/kill-bloat', body)
-      toast.success(`已清理 ${r.killed?.length ?? 0} 个进程，释放 ${fmtBytes(num0(r.freed_rss_kb) * 1024)}`)
+      toast.success(t('dash.cleaned', { count: r.killed?.length ?? 0, mem: fmtBytes(num0(r.freed_rss_kb) * 1024) }))
       setSelected(null)
       top.refresh()
     } catch (e: any) {
@@ -1095,11 +1108,11 @@ function ProcessPanel() {
 
   return (
     <Card
-      title="进程管理"
+      title={t('tools.procTitle')}
       icon={<ListOrdered size={15} />}
       extra={
         <div className="flex items-center gap-2">
-          {d && <Badge tone="slate">{d.total_count} 个进程</Badge>}
+          {d && <Badge tone="slate">{t('tools.procCount', { n: d.total_count })}</Badge>}
           {selProc && (
             <Button
               size="sm"
@@ -1107,13 +1120,13 @@ function ProcessPanel() {
               icon={<Trash2 size={13} />}
               loading={killing}
               disabled={!selProc.is_bloat}
-              title={selProc.is_bloat ? `清理 PID ${selProc.pid}` : '仅可清理标记为冗余的进程'}
+              title={selProc.is_bloat ? `PID ${selProc.pid}` : t('tools.procKillOnlyBloat')}
               onClick={() => kill({ pids: [selProc.pid] })}
             >
-              清理选中
+              {t('tools.procKillSel')}
             </Button>
           )}
-          <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={top.refresh} title="刷新">
+          <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={top.refresh} title={t('common.refresh')}>
             {''}
           </Button>
         </div>
@@ -1124,11 +1137,11 @@ function ProcessPanel() {
         {d && num0(d.bloat_count) > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-500/20 dark:bg-amber-500/10">
             <span className="tabular text-xs text-amber-600 dark:text-amber-400">
-              发现 {d.bloat_count} 个冗余守护进程，占用 {fmtBytes(num0(d.bloat_rss_kb) * 1024)} 内存 · CPU{' '}
+              {t('dash.bloatWarn', { n: d.bloat_count, mem: fmtBytes(num0(d.bloat_rss_kb) * 1024) })} · CPU{' '}
               {num0(d.bloat_cpu_pct).toFixed(1)}%
             </span>
             <Button size="sm" variant="danger" icon={<Trash2 size={13} />} loading={killing} onClick={() => kill({ all: true })}>
-              清理全部冗余
+              {t('tools.procKillAll')}
             </Button>
           </div>
         )}
@@ -1141,18 +1154,18 @@ function ProcessPanel() {
           <Spinner />
         )
       ) : processes.length === 0 ? (
-        <EmptyState text="暂无进程数据" />
+        <EmptyState text={t('tools.procNoData')} />
       ) : (
         <div className="mt-3 max-h-[30rem] overflow-y-auto">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-white dark:bg-surface-900">
               <tr className="text-left text-xs text-slate-400">
                 <th className="px-4 py-2 font-medium">PID</th>
-                <th className="py-2 pr-2 font-medium">名称</th>
+                <th className="py-2 pr-2 font-medium">{t('tools.procName')}</th>
                 <th className="py-2 pr-2 text-right font-medium">CPU</th>
-                <th className="py-2 pr-2 text-right font-medium">内存</th>
-                <th className="hidden py-2 pr-2 font-medium sm:table-cell">状态</th>
-                <th className="py-2 pr-4 text-right font-medium">标记</th>
+                <th className="py-2 pr-2 text-right font-medium">{t('dash.memory')}</th>
+                <th className="hidden py-2 pr-2 font-medium sm:table-cell">{t('tools.procState')}</th>
+                <th className="py-2 pr-4 text-right font-medium">{t('tools.procMark')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -1175,11 +1188,11 @@ function ProcessPanel() {
                     {fmtBytes(num0(p.rss_kb) * 1024)}
                   </td>
                   <td className="hidden py-2 pr-2 text-xs text-slate-400 sm:table-cell">
-                    {PROC_STATE[p.state] ?? p.state ?? '--'}
+                    {PROC_STATE_KEYS[p.state] ? t(PROC_STATE_KEYS[p.state]) : p.state ?? '--'}
                   </td>
                   <td className="py-2 pr-4 text-right">
                     {p.is_bloat ? (
-                      <Badge tone="yellow">冗余</Badge>
+                      <Badge tone="yellow">{t('dash.bloatTag')}</Badge>
                     ) : (
                       <span className="text-xs text-slate-300 dark:text-slate-600">—</span>
                     )}
@@ -1194,22 +1207,23 @@ function ProcessPanel() {
   )
 }
 
-/* ================= 页面 ================= */
+/* ================= Page ================= */
 
 export default function ToolsPage() {
+  const { t } = useI18n()
   const [tab, setTab] = useState('at')
   return (
     <div className="space-y-4">
-      <PageHeader title="工具箱" desc="AT 终端 / 测速 / 定时任务 / 进程管理" />
+      <PageHeader title={t('tools.title')} desc={t('tools.desc')} />
       <Tabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { key: 'at', label: 'AT 终端', icon: <Terminal size={14} /> },
-          { key: 'speedtest', label: '网速测试', icon: <Gauge size={14} /> },
-          { key: 'lan', label: 'LAN 测速', icon: <ArrowDownUp size={14} /> },
-          { key: 'scheduler', label: '定时任务', icon: <CalendarClock size={14} /> },
-          { key: 'process', label: '进程管理', icon: <ListOrdered size={14} /> },
+          { key: 'at', label: t('tools.tabAt'), icon: <Terminal size={14} /> },
+          { key: 'speedtest', label: t('tools.tabSpeed'), icon: <Gauge size={14} /> },
+          { key: 'lan', label: t('tools.tabLan'), icon: <ArrowDownUp size={14} /> },
+          { key: 'scheduler', label: t('tools.tabSched'), icon: <CalendarClock size={14} /> },
+          { key: 'process', label: t('tools.tabProc'), icon: <ListOrdered size={14} /> },
         ]}
       />
       {tab === 'at' && <AtTerminal />}

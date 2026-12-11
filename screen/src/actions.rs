@@ -8,6 +8,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::data::{Api, REFRESH};
+use crate::i18n::{tr, tr_args};
 use crate::model::Status;
 use crate::pages::Action;
 
@@ -36,10 +37,12 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
     std::thread::spawn(move || {
         let mut api = Api::new();
         let snapshot = status.lock().unwrap().clone();
+        let lang = snapshot.lang;
+        let fail = tr(lang, "toast.fail");
         let msg = match action {
             Action::SetMode(mode) => {
                 if mode == "hotspot" {
-                    result(api.send("PUT", "/api/wifi/wan/mode", json!({"mode": "hotspot"})), "已切到热点模式，用 SIM 卡上网", "切换失败")
+                    result(api.send("PUT", "/api/wifi/wan/mode", json!({"mode": "hotspot"})), tr(lang, "toast.mode.hotspot"), fail)
                 } else {
                     // Keep the network in use; otherwise the last one the router joined.
                     let target = if snapshot.wifi_uplink && !snapshot.relay_ssid.is_empty() {
@@ -52,10 +55,14 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
                             status.lock().unwrap().relay_connecting = true;
                             let r = api.send("PUT", "/api/wifi/wan/mode", json!({"mode": mode, "ssid": ssid, "psk": psk}));
                             status.lock().unwrap().relay_connecting = false;
-                            let ok = if mode == "client" { format!("已切到「连接 Wi-Fi」，热点关闭，手机请连「{ssid}」") } else { format!("已切到「Wi-Fi 中继」：{ssid}") };
-                            result(r, &ok, "切换失败，换一个网络试试")
+                            let ok = if mode == "client" {
+                                tr_args(lang, "toast.mode.client", &[("ssid", &ssid)])
+                            } else {
+                                tr_args(lang, "toast.mode.repeater", &[("ssid", &ssid)])
+                            };
+                            result(r, &ok, tr(lang, "toast.mode.fail"))
                         }
-                        None => "还没连过 Wi-Fi，请在下面选一个网络".to_string(),
+                        None => tr(lang, "toast.mode.need_wifi").to_string(),
                     }
                 }
             }
@@ -83,39 +90,38 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
                     s.scan.sort_by(|a, b| b.signal.cmp(&a.signal));
                     String::new()
                 } else {
-                    "扫描失败".to_string()
+                    tr(lang, "toast.scan.fail").to_string()
                 }
             }
             Action::RelayJoin(ssid, known) => {
                 if !known {
-                    format!("「{ssid}」需要密码，请在手机 SIM 随行 app 里连接")
+                    tr_args(lang, "toast.join.need_pass", &[("ssid", &ssid)])
                 } else {
                     let psk = last_relay().filter(|(s, _)| *s == ssid).map(|(_, p)| p).unwrap_or_default();
-                    // Joining from the screen keeps the hotspot unless "连接 Wi-Fi" is chosen.
                     let mode = if snapshot.uplink_mode == "client" { "client" } else { "repeater" };
                     status.lock().unwrap().relay_connecting = true;
                     let r = api.send("PUT", "/api/wifi/wan/mode", json!({"mode": mode, "ssid": ssid, "psk": psk}));
                     status.lock().unwrap().relay_connecting = false;
-                    result(r, &format!("已连上「{ssid}」"), "连接失败")
+                    result(r, &tr_args(lang, "toast.join.ok", &[("ssid", &ssid)]), tr(lang, "toast.join.fail"))
                 }
             }
             Action::ChargeLimitToggle => {
                 let on = !snapshot.charge_limit_enabled;
                 let r = api.send("PUT", "/api/device/charge-control", json!({"charge_limit_enabled": on, "charge_limit": snapshot.charge_limit.max(50)}));
                 if r.is_some() { status.lock().unwrap().charge_limit_enabled = on; }
-                result(r, if on { "已打开直供电" } else { "已关闭直供电" }, "设置失败")
+                result(r, tr(lang, if on { "toast.charge.limit_on" } else { "toast.charge.limit_off" }), fail)
             }
             Action::ChargeLimit(delta) => {
                 let limit = (snapshot.charge_limit as i32 + delta).clamp(50, 100) as u32;
                 status.lock().unwrap().charge_limit = limit;
                 let r = api.send("PUT", "/api/device/charge-control", json!({"charge_limit": limit, "charge_limit_enabled": snapshot.charge_limit_enabled}));
-                if r.is_none() { "设置失败".to_string() } else { String::new() }
+                if r.is_none() { fail.to_string() } else { String::new() }
             }
             Action::PowerbankToggle => {
                 let on = !snapshot.powerbank;
                 let r = api.send("PUT", "/api/usb/powerbank", json!({"state": if on { 1 } else { 0 }}));
                 if r.is_some() { status.lock().unwrap().powerbank = on; }
-                result(r, if on { "已打开反向供电" } else { "已关闭反向供电" }, "设置失败")
+                result(r, tr(lang, if on { "toast.powerbank.on" } else { "toast.powerbank.off" }), fail)
             }
             Action::UsbPromptClose => {
                 status.lock().unwrap().usb_prompt = None;
@@ -129,17 +135,17 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
                     if r.is_some() { st.usb_mode = mode.clone(); }
                 }
                 let done = match mode.as_str() {
-                    "debug" => "已切到调试模式（ADB），USB 共享网络暂停",
-                    "charging" => "已切到仅充电",
-                    _ => "已切到网络共享（正常模式）",
+                    "debug" => tr(lang, "toast.usb.debug"),
+                    "charging" => tr(lang, "toast.usb.charging"),
+                    _ => tr(lang, "toast.usb.user"),
                 };
-                result(r, done, "切换失败")
+                result(r, done, fail)
             }
             Action::AdblockToggle => {
                 let on = !snapshot.adblock.enabled;
                 let r = api.send("PUT", "/api/adblock/config", json!({"enabled": on}));
                 if r.is_some() { status.lock().unwrap().adblock.enabled = on; }
-                result(r, if on { "已打开广告拦截，首次会先下载规则" } else { "已关闭广告拦截" }, "设置失败")
+                result(r, tr(lang, if on { "toast.adblock.on" } else { "toast.adblock.off" }), fail)
             }
             Action::AdblockPause(minutes) => {
                 let body = if minutes == 0 {
@@ -154,17 +160,23 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
                     json!({"minutes": minutes})
                 };
                 let r = api.send("POST", "/api/adblock/pause", body);
-                let label = if minutes == 0 { "已暂停到明早 7 点".to_string() } else if minutes >= 60 { format!("已暂停 {} 小时", minutes / 60) } else { format!("已暂停 {minutes} 分钟") };
-                result(r, &label, "暂停失败")
+                let label = if minutes == 0 {
+                    tr(lang, "toast.adblock.pause_morning").to_string()
+                } else if minutes >= 60 {
+                    tr_args(lang, "toast.adblock.pause_hours", &[("n", &(minutes / 60).to_string())])
+                } else {
+                    tr_args(lang, "toast.adblock.pause_mins", &[("n", &minutes.to_string())])
+                };
+                result(r, &label, tr(lang, "toast.adblock.pause_fail"))
             }
-            Action::AdblockResume => result(api.send("POST", "/api/adblock/resume", json!({})), "已恢复拦截", "恢复失败"),
-            Action::AdblockUpdate => result(api.send("POST", "/api/adblock/update", json!({})), "正在更新广告规则", "更新失败"),
+            Action::AdblockResume => result(api.send("POST", "/api/adblock/resume", json!({})), tr(lang, "toast.adblock.resumed"), tr(lang, "toast.adblock.resume_fail")),
+            Action::AdblockUpdate => result(api.send("POST", "/api/adblock/update", json!({})), tr(lang, "toast.adblock.updating"), tr(lang, "toast.adblock.update_fail")),
             Action::DismissMissed => {
                 let r = api.send("POST", "/api/call/missed/clear", json!({}));
                 if r.is_some() { status.lock().unwrap().missed.clear(); }
                 String::new()
             }
-            Action::Hangup => result(api.send("POST", "/api/call/hangup", json!({})), "已挂断", "挂断失败"),
+            Action::Hangup => result(api.send("POST", "/api/call/hangup", json!({})), tr(lang, "toast.call.hangup"), tr(lang, "toast.call.hangup_fail")),
             Action::SmsMarkRead(ids) => {
                 let id = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(";") + ";";
                 if api.send("POST", "/api/sms/read", json!({"id": id, "tag": 0})).is_some() {
@@ -183,25 +195,25 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
                     json!({"tz_mode": "manual", "zone": crate::clock_label(snapshot.clock.offset_min)})
                 };
                 let r = api.send("PUT", "/api/system/time", body);
-                result(r, if on { "已改成自动时区" } else { "已改成手动时区" }, "设置失败")
+                result(r, tr(lang, if on { "toast.tz.auto" } else { "toast.tz.manual" }), fail)
             }
             Action::TzStep(step) => {
                 let off = (snapshot.clock.offset_min + step).clamp(-12 * 60, 14 * 60);
                 status.lock().unwrap().clock.offset_min = off;
                 let r = api.send("PUT", "/api/system/time", json!({"tz_mode": "manual", "zone": crate::clock_label(off)}));
-                if r.is_none() { "设置失败".to_string() } else { String::new() }
+                if r.is_none() { fail.to_string() } else { String::new() }
             }
             Action::TimeAutoToggle => {
                 let on = !snapshot.clock.time_auto;
                 let r = api.send("PUT", "/api/system/time", json!({"time_auto": on}));
-                result(r, if on { "已打开自动校时" } else { "已关闭自动校时" }, "设置失败")
+                result(r, tr(lang, if on { "toast.time.auto_on" } else { "toast.time.auto_off" }), fail)
             }
             Action::SyncNow => {
                 let r = api.send("PUT", "/api/system/time", json!({"sync_now": true}));
                 match r {
-                    Some(v) if v["last_sync_error"].as_str().map(|e| e.is_empty()).unwrap_or(true) => "时间已校准".to_string(),
-                    Some(_) => "校准失败，请检查网络".to_string(),
-                    None => "校准失败".to_string(),
+                    Some(v) if v["last_sync_error"].as_str().map(|e| e.is_empty()).unwrap_or(true) => tr(lang, "toast.time.synced").to_string(),
+                    Some(_) => tr(lang, "toast.time.sync_net").to_string(),
+                    None => tr(lang, "toast.time.sync_fail").to_string(),
                 }
             }
             _ => String::new(),

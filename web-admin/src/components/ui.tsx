@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Loader2, AlertCircle, CheckCircle2, Info, AlertTriangle } from 'lucide-react'
+import { useI18n } from '../i18n'
 
 /* ---------- 卡片 ---------- */
 
@@ -379,7 +380,7 @@ export function ConfirmModal({
   message,
   danger = false,
   loading = false,
-  confirmText = '确认',
+  confirmText,
 }: {
   open: boolean
   onClose: () => void
@@ -390,6 +391,7 @@ export function ConfirmModal({
   loading?: boolean
   confirmText?: string
 }) {
+  const { t } = useI18n()
   return (
     <Modal
       open={open}
@@ -398,10 +400,10 @@ export function ConfirmModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={loading}>
-            {confirmText}
+            {confirmText ?? t('common.confirm')}
           </Button>
         </>
       }
@@ -416,34 +418,37 @@ export function ConfirmModal({
 
 /* ---------- 状态展示 ---------- */
 
-export function Spinner({ text = '加载中…' }: { text?: string }) {
+export function Spinner({ text }: { text?: string }) {
+  const { t } = useI18n()
   return (
     <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-400">
       <Loader2 size={16} className="animate-spin" />
-      {text}
+      {text ?? t('common.loading')}
     </div>
   )
 }
 
 export function ErrorBox({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  const { t } = useI18n()
   return (
     <div className="flex flex-col items-center gap-2 py-8 text-center">
       <AlertCircle size={20} className="text-red-400" />
       <p className="text-sm text-slate-500 dark:text-slate-400">{error}</p>
       {onRetry && (
         <Button size="sm" variant="secondary" onClick={onRetry}>
-          重试
+          {t('common.retry')}
         </Button>
       )}
     </div>
   )
 }
 
-export function EmptyState({ text = '暂无数据', icon }: { text?: string; icon?: React.ReactNode }) {
+export function EmptyState({ text, icon }: { text?: string; icon?: React.ReactNode }) {
+  const { t } = useI18n()
   return (
     <div className="flex flex-col items-center gap-2 py-10 text-slate-400 dark:text-slate-500">
       {icon}
-      <p className="text-sm">{text}</p>
+      <p className="text-sm">{text ?? t('common.noData')}</p>
     </div>
   )
 }

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use openu60_screen::gfx::{palette, Align, Canvas, FontId, Fonts, Rgba};
+use openu60_screen::i18n::{self, tr, tr_args, Lang};
 use openu60_screen::model::Status;
 use openu60_screen::pages::{Action, Hits, Sub};
 use openu60_screen::settings::{self, Settings, HOME};
@@ -173,6 +174,7 @@ fn watch() {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum View {
+    LanguageSetup,
     Cover,
     Pages,
 }
@@ -201,6 +203,10 @@ struct App<'f> {
     status: Arc<Mutex<Status>>,
     settings: Settings,
     settings_mtime: Option<SystemTime>,
+    lang: Lang,
+    lang_configured: bool,
+    pending_lang: Lang,
+    lang_mtime: Option<SystemTime>,
     view: View,
     page: usize,
     sub: Option<Sub>,
@@ -223,7 +229,7 @@ struct App<'f> {
     exit: Option<&'static str>,
 }
 
-const PAGES: usize = pages::TITLES.len();
+const PAGES: usize = pages::PAGE_COUNT;
 
 fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
@@ -234,6 +240,7 @@ impl<'f> App<'f> {
         let mut s = self.status.lock().unwrap().clone();
         s.speed_bytes = self.settings.speed_bytes;
         s.battery_pct = self.settings.battery_pct;
+        s.lang = self.lang;
         s
     }
 
@@ -242,6 +249,7 @@ impl<'f> App<'f> {
         let mut c = Canvas::new(self.fonts);
         c.pm.draw_pixmap(0, 0, self.wall.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         let hits = match view {
+            View::LanguageSetup => pages::language::draw_setup(&mut c, self.pending_lang),
             View::Cover => { pages::cover::draw(&mut c, s); Hits::new() }
             View::Pages => match page {
                 0 => { pages::network::draw(&mut c, s, page, PAGES); Hits::new() }
@@ -301,7 +309,7 @@ impl<'f> App<'f> {
         }
         self.overlay_hits.clear();
         if let Some(call) = &s.call {
-            self.overlay_hits = pages::call::draw(&mut c, call);
+            self.overlay_hits = pages::call::draw(&mut c, call, s.lang);
         } else if s.usb_prompt.is_some_and(|t| t.elapsed() < pages::usb::PROMPT_FOR) {
             self.overlay_hits = pages::usb::draw(&mut c, &s);
         }
@@ -316,7 +324,7 @@ impl<'f> App<'f> {
             self.draw_power_menu(&mut c);
         }
         if !s.live {
-            c.text(FontId::Sans, "正在连接 SIM 随行…", 160.0, 476.0, 10.0, palette::FAINT, Align::Center);
+            c.text(FontId::Sans, tr(s.lang, "common.connecting"), 160.0, 476.0, 10.0, palette::FAINT, Align::Center);
         }
         c
     }
@@ -326,7 +334,11 @@ impl<'f> App<'f> {
         let (x, y, w) = (40.0, 150.0, 240.0);
         c.rrect(x, y, w, 190.0, 22.0, Rgba(24, 30, 44, 245));
         self.menu_hits.clear();
-        let items: [(u8, &str, Rgba); 3] = [(3, "关机", palette::RED), (2, "重启", palette::AMBER), (0, "取消", palette::DIM)];
+        let items: [(u8, &str, Rgba); 3] = [
+            (3, tr(self.lang, "power.shutdown"), palette::RED),
+            (2, tr(self.lang, "power.reboot"), palette::AMBER),
+            (0, tr(self.lang, "power.cancel"), palette::DIM),
+        ];
         for (i, (id, label, col)) in items.iter().enumerate() {
             let by = y + 14.0 + i as f32 * 56.0;
             c.rrect(x + 14.0, by, w - 28.0, 46.0, 14.0, Rgba(255, 255, 255, 26));
@@ -361,6 +373,16 @@ impl<'f> App<'f> {
                 display::set_backlight(self.settings.brightness);
             }
         }
+        let lm = settings::mtime(&i18n::state_path().to_string_lossy());
+        if lm != self.lang_mtime {
+            self.lang_mtime = lm;
+            let (lang, configured) = i18n::load_state();
+            self.lang = lang;
+            self.lang_configured = configured;
+            if configured && self.view == View::LanguageSetup {
+                self.view = View::Cover;
+            }
+        }
         self.refresh_wallpaper();
     }
 
@@ -373,7 +395,7 @@ impl<'f> App<'f> {
     fn wake(&mut self) {
         self.awake = true;
         data::AWAKE.store(true, std::sync::atomic::Ordering::Relaxed);
-        if self.settings.wake_cover {
+        if self.settings.wake_cover && self.lang_configured {
             self.view = View::Cover;
             self.sub = None;
         }
@@ -408,6 +430,10 @@ impl<'f> App<'f> {
             return; // an overlay covers everything else
         }
         match self.view {
+            View::LanguageSetup => {
+                let Some(action) = self.hits.iter().find(|(_, r)| inside(r)).map(|(a, _)| a.clone()) else { return };
+                self.act(action);
+            }
             View::Cover => {
                 if y > 380.0 {
                     if y < 430.0 && !self.status.lock().unwrap().missed.is_empty() && x > 160.0 {
@@ -430,6 +456,27 @@ impl<'f> App<'f> {
     fn act(&mut self, action: Action) {
         let prev = (self.view, self.page, self.sub);
         match action {
+            Action::SelectLang(l) => {
+                self.pending_lang = l;
+            }
+            Action::ConfirmLang(l) => {
+                i18n::save(l);
+                self.lang = l;
+                self.pending_lang = l;
+                self.lang_configured = true;
+                self.lang_mtime = settings::mtime(&i18n::state_path().to_string_lossy());
+                self.status.lock().unwrap().lang = l;
+                self.view = View::Cover;
+                self.slide(prev, (0.0, -1.0), 0.0);
+            }
+            Action::SetLang(l) => {
+                i18n::save(l);
+                self.lang = l;
+                self.pending_lang = l;
+                self.lang_configured = true;
+                self.lang_mtime = settings::mtime(&i18n::state_path().to_string_lossy());
+                self.status.lock().unwrap().lang = l;
+            }
             Action::Brightness(d) => {
                 self.settings.brightness = (self.settings.brightness as i32 + d).clamp(10, 255) as u8;
                 display::set_backlight(self.settings.brightness);
@@ -562,7 +609,7 @@ fn fade(disp: &mut display::Display, fonts: &Fonts, frame: &Pixmap, from: f32, t
 
 /// Opening animation: the wallpaper rises out of black while a ring of light draws around
 /// the OpenU60 name, then hands over to the first real frame.
-fn splash(disp: &mut display::Display, fonts: &Fonts, wall: &Pixmap, bright: u8, first: &Pixmap) {
+fn splash(disp: &mut display::Display, fonts: &Fonts, wall: &Pixmap, bright: u8, lang: Lang, first: &Pixmap) {
     let total = 900u128;
     let start = Instant::now();
     loop {
@@ -577,7 +624,8 @@ fn splash(disp: &mut display::Display, fonts: &Fonts, wall: &Pixmap, bright: u8,
         c.circle(160.0, 210.0, r + 18.0, palette::BLUE.alpha(0.10 * e));
         c.ring(160.0, 210.0, r, 4.0, e, palette::SKY, palette::PURPLE);
         let size = 26.0 + 6.0 * e;
-        c.text(FontId::Sans, "SIM 随行", 160.0, 220.0, size, palette::WHITE.alpha(e), Align::Center);
+        let brand = if lang == Lang::ZhCn { "SIM 随行" } else { "OpenU60" };
+        c.text(FontId::Sans, brand, 160.0, 220.0, size, palette::WHITE.alpha(e), Align::Center);
         c.text(FontId::Sans, "U60 Pro", 160.0, 300.0, 12.0, palette::DIM.alpha(e * 0.9), Align::Center);
         let _ = disp.present(&c);
         display::set_backlight(((bright as f32) * (0.15 + 0.85 * e)).round() as u8);
@@ -628,15 +676,19 @@ fn run() -> i32 {
     };
     log(format!("fonts loaded in {} ms", t0.elapsed().as_millis()));
     let settings = settings::load();
+    let (lang, lang_configured) = i18n::load_state();
+    let lang_mtime = settings::mtime(&i18n::state_path().to_string_lossy());
+    let initial_view = if lang_configured { View::Cover } else { View::LanguageSetup };
     let custom = format!("{HOME}/wallpaper.png");
     let wall = wallpaper::for_theme(&settings.theme, &custom);
-    let status = Arc::new(Mutex::new(Status { down_hist: vec![0.0; 60], up_hist: vec![0.0; 60], ..Default::default() }));
+    let status = Arc::new(Mutex::new(Status { down_hist: vec![0.0; 60], up_hist: vec![0.0; 60], lang, ..Default::default() }));
     data::spawn(status.clone());
 
     // Everything is loaded before the stock UI goes away, so the switch is quick.
     let mut app = App {
         fonts: &fonts, wall, wall_key: (settings.theme.clone(), settings::mtime(&custom)), status, settings,
-        settings_mtime: settings::mtime(&settings::path()), view: View::Cover, page: 0, sub: None, menu: Menu::None,
+        settings_mtime: settings::mtime(&settings::path()), lang, lang_configured, pending_lang: lang, lang_mtime,
+        view: initial_view, page: 0, sub: None, menu: Menu::None,
         awake: true, last_input: Instant::now(), hits: Hits::new(), overlay_hits: Hits::new(),
         menu_hits: Vec::new(), touch_start: None, drag: (0.0, 0.0), anim: None, last_call: false, last_usb_prompt: None, last_unread: u32::MAX, sms_page: 0, sms_skip: 0,
         presses: Presses { times: Vec::new() }, exit: None,
@@ -665,7 +717,7 @@ fn run() -> i32 {
         start_stock();
         return 5;
     }
-    splash(&mut disp, &fonts, &app.wall, app.settings.brightness, &first.pm);
+    splash(&mut disp, &fonts, &app.wall, app.settings.brightness, app.lang, &first.pm);
     display::set_backlight(app.settings.brightness);
     log(format!("screen is ours at {} ms", t0.elapsed().as_millis()));
 
@@ -704,7 +756,7 @@ fn run() -> i32 {
             if app.status.lock().unwrap().live { app.last_unread = unread; }
         } else if unread > app.last_unread {
             if !app.awake { app.wake(); }
-            app.status.lock().unwrap().toast = Some((format!("{unread} 条新短信，在「短信」页查看"), Instant::now()));
+            app.status.lock().unwrap().toast = Some((tr_args(app.lang, "toast.new_sms", &[("count", &unread.to_string())]), Instant::now()));
             data::SMS_REFRESH.store(true, std::sync::atomic::Ordering::Relaxed);
             dirty = true;
             app.last_unread = unread;
@@ -762,7 +814,11 @@ fn run() -> i32 {
     // A last frame tells the user what is happening while the stock UI starts.
     let mut c = Canvas::new(&fonts);
     c.pm.draw_pixmap(0, 0, app.wall.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    let msg = match action { "reboot" => "正在重启…", "poweroff" => "正在关机…", _ => "正在切换到原厂界面…" };
+    let msg = match action {
+        "reboot" => tr(app.lang, "exit.reboot"),
+        "poweroff" => tr(app.lang, "exit.poweroff"),
+        _ => tr(app.lang, "exit.stock"),
+    };
     c.text(FontId::Sans, msg, 160.0, 250.0, 15.0, palette::TEXT, Align::Center);
     if let Some(f) = &last_frame {
         fade(&mut disp, &fonts, f, 1.0, 0.35, app.settings.brightness, 220);

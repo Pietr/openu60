@@ -16,6 +16,7 @@ mod dns_guard;
 pub mod doh;
 mod event_bus;
 mod handlers;
+mod i18n;
 mod adblock;
 mod missed;
 mod ims_guard;

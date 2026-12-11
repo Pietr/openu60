@@ -17,6 +17,7 @@ import {
 import { api } from '../lib/api'
 import { useAsync } from '../lib/hooks'
 import { num0 } from '../lib/format'
+import { useI18n } from '../i18n'
 import {
   Card,
   KV,
@@ -72,6 +73,7 @@ function TabBody({ q, children }: { q: { loading: boolean; error: string | null;
 /* ---------- DNS ---------- */
 
 function DnsTab() {
+  const { t } = useI18n()
   const dns = useAsync(() => api.get('/api/router/dns'), [])
   const doh = useAsync(() => api.get('/api/doh/status'), [])
   const cache = useAsync(() => api.get('/api/doh/cache'), [])
@@ -113,15 +115,15 @@ function DnsTab() {
   const addServer = () => {
     const ip = newIp.trim()
     if (!isIPv4(ip)) {
-      toast.error('请输入合法的 IPv4 地址')
+      toast.error(t('router.badIpv4'))
       return
     }
     if (servers.includes(ip)) {
-      toast.error('该 DNS 服务器已存在')
+      toast.error(t('router.dnsDup'))
       return
     }
     if (servers.length >= 2) {
-      toast.error('最多支持 2 个 DNS 服务器（首选 + 备用）')
+      toast.error(t('router.dnsMax2'))
       return
     }
     setServers([...servers, ip])
@@ -130,7 +132,7 @@ function DnsTab() {
 
   const saveDns = async () => {
     if (mode === 'manual' && servers.length === 0) {
-      toast.error('手动模式下至少需要一个 DNS 服务器')
+      toast.error(t('router.dnsNeed1'))
       return
     }
     setSavingDns(true)
@@ -140,7 +142,7 @@ function DnsTab() {
         prefer_dns_manual: mode === 'manual' ? servers[0] ?? '' : '',
         standby_dns_manual: mode === 'manual' ? servers[1] ?? '' : '',
       })
-      toast.success('DNS 设置已保存')
+      toast.success(t('router.dnsSaved'))
       dns.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -153,7 +155,7 @@ function DnsTab() {
     setDohBusy(true)
     try {
       await api.post(enable ? '/api/doh/enable' : '/api/doh/disable')
-      toast.success(enable ? 'DoH 已启用，DNS 查询将加密转发' : 'DoH 已禁用，恢复普通 DNS')
+      toast.success(enable ? t('router.dohOn') : t('router.dohOff'))
       doh.refresh()
       if (enable) cache.refresh()
     } catch (e: any) {
@@ -166,7 +168,7 @@ function DnsTab() {
 
   const saveDohCfg = async () => {
     if (!upstream.trim()) {
-      toast.error('DoH 上游服务器不能为空')
+      toast.error(t('router.dohNeedUrl'))
       return
     }
     setSavingDohCfg(true)
@@ -177,7 +179,7 @@ function DnsTab() {
         cache_enabled: cacheEnabled,
         cache_max_entries: num0(cacheMax),
       })
-      toast.success('DoH 配置已保存')
+      toast.success(t('router.dohSaved'))
       doh.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -190,7 +192,7 @@ function DnsTab() {
     setClearing(true)
     try {
       await api.post('/api/doh/cache/clear')
-      toast.success('DNS 缓存已清空')
+      toast.success(t('router.dohCacheCleared'))
       cache.refresh()
       doh.refresh()
     } catch (e: any) {
@@ -210,13 +212,13 @@ function DnsTab() {
   return (
     <div className="space-y-4">
       {/* DNS 服务器 */}
-      <Card title="DNS 服务器" icon={<Globe size={15} />}>
+      <Card title={t('router.dnsCard')} icon={<Globe size={15} />}>
         <TabBody q={dns}>
           <div className="space-y-3">
-            <Field label="获取方式">
+            <Field label={t('router.dnsMode')}>
               <Select value={mode} onChange={(e) => setMode(e.target.value as 'auto' | 'manual')}>
-                <option value="auto">自动获取（运营商下发）</option>
-                <option value="manual">手动设置</option>
+                <option value="auto">{t('router.dnsAutoOpt')}</option>
+                <option value="manual">{t('common.manual')}</option>
               </Select>
             </Field>
 
@@ -224,12 +226,12 @@ function DnsTab() {
               <div className="space-y-2">
                 {servers.map((ip, i) => (
                   <div key={ip} className="flex items-center gap-2">
-                    <span className="w-12 shrink-0 text-xs text-slate-400">{i === 0 ? '首选' : '备用'}</span>
+                    <span className="w-20 shrink-0 text-xs text-slate-400">{i === 0 ? t('router.dnsPrimary') : t('router.dnsSecondary')}</span>
                     <span className="tabular min-w-0 flex-1 truncate rounded-lg bg-slate-100 px-3 py-1.5 font-mono text-sm dark:bg-white/5">
                       {ip}
                     </span>
                     <Button size="sm" variant="ghost" icon={<X size={13} />} onClick={() => setServers(servers.filter((s) => s !== ip))}>
-                      删除
+                      {t('common.delete')}
                     </Button>
                   </div>
                 ))}
@@ -238,22 +240,22 @@ function DnsTab() {
                     <Input
                       value={newIp}
                       onChange={(e) => setNewIp(e.target.value)}
-                      placeholder="如 223.5.5.5"
+                      placeholder="1.1.1.1"
                       className="font-mono"
                       onKeyDown={(e) => e.key === 'Enter' && addServer()}
                     />
                     <Button size="sm" variant="secondary" icon={<Plus size={13} />} onClick={addServer}>
-                      添加
+                      {t('common.add')}
                     </Button>
                   </div>
                 )}
-                <p className="text-xs text-slate-400 dark:text-slate-500">最多 2 个 DNS 服务器（首选 + 备用）</p>
+                <p className="text-xs text-slate-400 dark:text-slate-500">{t('router.dnsMaxHint')}</p>
               </div>
             )}
 
             <div className="flex justify-end">
               <Button icon={<Save size={14} />} loading={savingDns} onClick={saveDns}>
-                保存
+                {t('common.save')}
               </Button>
             </div>
           </div>
@@ -262,50 +264,50 @@ function DnsTab() {
 
       {/* DoH */}
       <Card
-        title="DNS over HTTPS (DoH)"
+        title={t('router.dohCard')}
         icon={<Cloud size={15} />}
         extra={
           doh.data ? (
-            running ? <Badge tone="green">已启用</Badge> : <Badge tone="slate">未启用</Badge>
+            running ? <Badge tone="green">{t('common.enabled')}</Badge> : <Badge tone="slate">{t('common.disabled')}</Badge>
           ) : undefined
         }
       >
         <TabBody q={doh}>
           <dl className="divide-y divide-slate-100 dark:divide-white/5">
-            <KV k="监听地址" v={doh.data?.config?.listen_addr} mono />
-            <KV k="查询总数" v={<span className="tabular">{num0(stats?.queries_total)}</span>} />
-            <KV k="缓存命中率" v={<span className="tabular">{hitRatio}%</span>} />
-            <KV k="缓存条目" v={<span className="tabular">{num0(stats?.cache_entries)}</span>} />
+            <KV k={t('router.dohListen')} v={doh.data?.config?.listen_addr} mono />
+            <KV k={t('router.dohTotal')} v={<span className="tabular">{num0(stats?.queries_total)}</span>} />
+            <KV k={t('router.dohHitRate')} v={<span className="tabular">{hitRatio}%</span>} />
+            <KV k={t('router.dohEntries')} v={<span className="tabular">{num0(stats?.cache_entries)}</span>} />
           </dl>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="上游服务器" hint="DoH 查询 URL，如 https://1.1.1.1/dns-query">
+            <Field label={t('router.dohUpstream')} hint={t('router.dohUpstreamHint')}>
               <Input value={upstream} onChange={(e) => setUpstream(e.target.value)} className="font-mono" />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="超时 (ms)">
+              <Field label={t('router.dohTimeout')}>
                 <Input value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} inputMode="numeric" />
               </Field>
-              <Field label="缓存上限">
+              <Field label={t('router.dohMaxCache')}>
                 <Input value={cacheMax} onChange={(e) => setCacheMax(e.target.value)} inputMode="numeric" />
               </Field>
             </div>
           </div>
-          <Field label="启用缓存" inline>
+          <Field label={t('router.dohEnableCache')} inline>
             <Toggle checked={cacheEnabled} onChange={setCacheEnabled} />
           </Field>
 
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             <Button variant="secondary" icon={<Save size={14} />} loading={savingDohCfg} onClick={saveDohCfg}>
-              保存配置
+              {t('router.saveConfig')}
             </Button>
             {running ? (
               <Button variant="danger" loading={dohBusy} onClick={() => setConfirmDisable(true)}>
-                禁用 DoH
+                {t('router.disableDoh')}
               </Button>
             ) : (
               <Button variant="success" icon={<ShieldCheck size={14} />} loading={dohBusy} onClick={() => setDoh(true)}>
-                启用 DoH
+                {t('router.enableDoh')}
               </Button>
             )}
           </div>
@@ -314,27 +316,27 @@ function DnsTab() {
 
       {/* DoH 缓存 */}
       <Card
-        title="DoH 缓存"
+        title={t('router.dohCacheCard')}
         icon={<Database size={15} />}
         extra={
           <div className="flex items-center gap-2">
-            <Badge tone="brand">{cacheList.length} 条</Badge>
+            <Badge tone="brand">{t('router.entriesCount', { n: cacheList.length })}</Badge>
             <Button size="sm" variant="secondary" icon={<Trash2 size={13} />} loading={clearing} onClick={clearCache}>
-              清空
+              {t('common.clear')}
             </Button>
           </div>
         }
       >
         {cacheList.length === 0 ? (
-          <EmptyState text="暂无缓存条目" />
+          <EmptyState text={t('router.noCache')} />
         ) : (
           <div className="max-h-64 overflow-y-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-400">
-                  <th className="pb-2 font-medium">域名</th>
-                  <th className="w-16 pb-2 font-medium">类型</th>
-                  <th className="w-20 pb-2 text-right font-medium">TTL</th>
+                  <th className="pb-2 font-medium">{t('router.colDomain')}</th>
+                  <th className="w-16 pb-2 font-medium">{t('cells.colType')}</th>
+                  <th className="w-20 pb-2 text-right font-medium">{t('router.colTtl')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -357,10 +359,10 @@ function DnsTab() {
         open={confirmDisable}
         onClose={() => setConfirmDisable(false)}
         onConfirm={() => setDoh(false)}
-        title="禁用 DoH"
-        message="禁用后将恢复为普通 DNS 查询，域名解析不再加密。确定禁用 DoH 吗？"
+        title={t('router.dohDisTitle')}
+        message={t('router.dohDisMsg')}
         loading={dohBusy}
-        confirmText="禁用"
+        confirmText={t('common.disable')}
       />
     </div>
   )
@@ -369,6 +371,7 @@ function DnsTab() {
 /* ---------- LAN / DHCP ---------- */
 
 function LanTab() {
+  const { t } = useI18n()
   const q = useAsync(() => api.get('/api/router/lan'), [])
   const [ip, setIp] = useState('')
   const [netmask, setNetmask] = useState('')
@@ -391,11 +394,11 @@ function LanTab() {
 
   const save = async () => {
     if (!isIPv4(ip)) {
-      toast.error('LAN IP 地址不合法')
+      toast.error(t('router.badLanIp'))
       return
     }
     if (!isIPv4(netmask)) {
-      toast.error('子网掩码不合法')
+      toast.error(t('router.badMask'))
       return
     }
     setSaving(true)
@@ -408,7 +411,7 @@ function LanTab() {
         dhcp_end: end,
         dhcp_lease_time: lease,
       })
-      toast.success('LAN 设置已保存，若修改了 IP 地址请使用新地址重新连接')
+      toast.success(t('router.lanSaved'))
       q.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -418,36 +421,36 @@ function LanTab() {
   }
 
   return (
-    <Card title="LAN / DHCP 设置" icon={<Network size={15} />}>
+    <Card title={t('router.lanCard')} icon={<Network size={15} />}>
       <TabBody q={q}>
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="LAN IP 地址">
+            <Field label={t('router.lanIp')}>
               <Input value={ip} onChange={(e) => setIp(e.target.value)} className="font-mono" />
             </Field>
-            <Field label="子网掩码">
+            <Field label={t('router.netmask')}>
               <Input value={netmask} onChange={(e) => setNetmask(e.target.value)} className="font-mono" />
             </Field>
           </div>
-          <Field label="DHCP 服务器" inline>
+          <Field label={t('router.dhcpServer')} inline>
             <Toggle checked={dhcpOn} onChange={setDhcpOn} />
           </Field>
           {dhcpOn && (
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="地址池起始偏移" hint="相对于 LAN IP，如 100">
+              <Field label={t('router.dhcpStart')} hint={t('router.dhcpStartHint')}>
                 <Input value={start} onChange={(e) => setStart(e.target.value)} inputMode="numeric" />
               </Field>
-              <Field label="地址池结束地址">
+              <Field label={t('router.dhcpEnd')}>
                 <Input value={end} onChange={(e) => setEnd(e.target.value)} className="font-mono" />
               </Field>
-              <Field label="租约时间" hint="如 12h">
+              <Field label={t('router.dhcpLease')} hint={t('router.dhcpLeaseHint')}>
                 <Input value={lease} onChange={(e) => setLease(e.target.value)} />
               </Field>
             </div>
           )}
           <div className="flex justify-end">
             <Button icon={<Save size={14} />} loading={saving} onClick={save}>
-              保存
+              {t('common.save')}
             </Button>
           </div>
         </div>
@@ -469,6 +472,7 @@ interface PfRule {
 }
 
 function FirewallTab() {
+  const { t } = useI18n()
   const fw = useAsync(() => api.get('/api/router/firewall'), [])
   const upnp = useAsync(() => api.get('/api/router/firewall/upnp'), [])
   const pf = useAsync(() => api.get('/api/router/firewall/port-forward'), [])
@@ -495,7 +499,6 @@ function FirewallTab() {
     }
   }, [fw.data])
 
-  /** 开关类操作：成功后更新本地数据，失败不改 state（自动回滚） */
   const act = async (key: string, path: string, body: unknown, okMsg: string, patch?: Record<string, unknown>) => {
     setBusy(key)
     try {
@@ -511,14 +514,14 @@ function FirewallTab() {
 
   const saveDmz = async () => {
     if (dmzOn && !isIPv4(dmzIp)) {
-      toast.error('DMZ 主机 IP 不合法')
+      toast.error(t('router.badDmzIp'))
       return
     }
     setSavingDmz(true)
     try {
       await api.put('/api/router/firewall/dmz', { dmz_enabled: dmzOn ? '1' : '0', dmz_ip: dmzIp })
       if (fw.data) fw.setData({ ...fw.data, dmz_enabled: dmzOn ? '1' : '0', dmz_ip: dmzIp })
-      toast.success('DMZ 设置已保存')
+      toast.success(t('router.dmzSaved'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -531,7 +534,7 @@ function FirewallTab() {
     try {
       await api.put('/api/router/firewall/upnp', { upnp_switch: v ? '1' : '0' })
       if (upnp.data) upnp.setData({ ...upnp.data, upnp_switch: v ? '1' : '0' })
-      toast.success(v ? 'UPnP 已开启' : 'UPnP 已关闭')
+      toast.success(v ? t('router.upnpOn') : t('router.upnpOff'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -544,7 +547,7 @@ function FirewallTab() {
     try {
       await api.put('/api/router/firewall/port-forward/switch', { port_forward_switch: v ? '1' : '0' })
       if (fw.data) fw.setData({ ...fw.data, port_forward_switch: v ? '1' : '0' })
-      toast.success(v ? '端口转发已开启' : '端口转发已关闭')
+      toast.success(v ? t('router.pfOn') : t('router.pfOff'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -554,15 +557,15 @@ function FirewallTab() {
 
   const addRule = async () => {
     if (!fName.trim()) {
-      toast.error('请填写规则名称')
+      toast.error(t('sms.needRuleName'))
       return
     }
     if (!fWanPort.trim() || !fLanPort.trim()) {
-      toast.error('请填写端口')
+      toast.error(t('router.pfNeedPort'))
       return
     }
     if (!isIPv4(fLanIp)) {
-      toast.error('内部 IP 不合法')
+      toast.error(t('router.pfBadIp'))
       return
     }
     setAdding(true)
@@ -576,7 +579,7 @@ function FirewallTab() {
         lan_port: fLanPort.trim(),
         enabled: '1',
       })
-      toast.success('端口转发规则已添加')
+      toast.success(t('router.pfAdded'))
       setAddOpen(false)
       setFName(''); setFWanPort(''); setFLanIp(''); setFLanPort('')
       pf.refresh()
@@ -591,7 +594,7 @@ function FirewallTab() {
     setDeleting(rule.id)
     try {
       await api.post('/api/router/firewall/port-forward', { action: 'delete', id: rule.id })
-      toast.success(`规则「${rule.name}」已删除`)
+      toast.success(t('router.pfDeleted', { name: rule.name }))
       pf.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -614,30 +617,30 @@ function FirewallTab() {
   return (
     <div className="space-y-4">
       {/* 基本设置 */}
-      <Card title="防火墙" icon={<Shield size={15} />}>
+      <Card title={t('router.fwCard')} icon={<Shield size={15} />}>
         <TabBody q={fw}>
           <div className="divide-y divide-slate-100 dark:divide-white/5">
-            <Field label="防火墙开关" inline>
+            <Field label={t('router.fwSwitch')} inline>
               <Toggle
                 checked={asBool(fw.data?.firewall_switch)}
                 loading={busy === 'fw'}
                 onChange={(v) =>
-                  act('fw', '/api/router/firewall/switch', { firewall_switch: v ? '1' : '0' }, v ? '防火墙已开启' : '防火墙已关闭', { firewall_switch: v ? '1' : '0' })
+                  act('fw', '/api/router/firewall/switch', { firewall_switch: v ? '1' : '0' }, v ? t('router.fwOnToast') : t('router.fwOffToast'), { firewall_switch: v ? '1' : '0' })
                 }
               />
             </Field>
-            <Field label="安全等级" inline>
+            <Field label={t('router.fwLevel')} inline>
               <Select
                 className="w-32"
                 value={String(fw.data?.firewall_level ?? 'medium')}
                 disabled={busy === 'level'}
                 onChange={(e) =>
-                  act('level', '/api/router/firewall/level', { firewall_level: e.target.value }, '安全等级已更新', { firewall_level: e.target.value })
+                  act('level', '/api/router/firewall/level', { firewall_level: e.target.value }, t('router.fwLevelToast'), { firewall_level: e.target.value })
                 }
               >
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
+                <option value="low">{t('router.levelLow')}</option>
+                <option value="medium">{t('router.levelMed')}</option>
+                <option value="high">{t('router.levelHigh')}</option>
               </Select>
             </Field>
             <Field label="NAT" inline>
@@ -645,7 +648,7 @@ function FirewallTab() {
                 checked={asBool(fw.data?.nat_switch)}
                 loading={busy === 'nat'}
                 onChange={(v) =>
-                  act('nat', '/api/router/firewall/nat', { nat_switch: v ? '1' : '0' }, v ? 'NAT 已开启' : 'NAT 已关闭', { nat_switch: v ? '1' : '0' })
+                  act('nat', '/api/router/firewall/nat', { nat_switch: v ? '1' : '0' }, v ? t('router.natOn') : t('router.natOff'), { nat_switch: v ? '1' : '0' })
                 }
               />
             </Field>
@@ -655,19 +658,19 @@ function FirewallTab() {
           </div>
 
           <div className="mt-3 rounded-xl bg-slate-50 p-3 dark:bg-white/5">
-            <Field label="DMZ 主机" inline>
+            <Field label={t('router.dmzHost')} inline>
               <Toggle checked={dmzOn} onChange={setDmzOn} />
             </Field>
             {dmzOn && (
               <div className="mt-2">
-                <Field label="DMZ 主机 IP" hint="该主机将完全暴露在外网">
+                <Field label={t('router.dmzIp')} hint={t('router.dmzHint')}>
                   <Input value={dmzIp} onChange={(e) => setDmzIp(e.target.value)} className="font-mono" placeholder="192.168.0.x" />
                 </Field>
               </div>
             )}
             <div className="mt-2 flex justify-end">
               <Button size="sm" variant="secondary" icon={<Save size={13} />} loading={savingDmz} onClick={saveDmz}>
-                保存 DMZ
+                {t('router.saveDmz')}
               </Button>
             </div>
           </div>
@@ -676,31 +679,31 @@ function FirewallTab() {
 
       {/* 端口转发 */}
       <Card
-        title="端口转发"
+        title={t('router.pfCard')}
         icon={<Shield size={15} />}
         extra={
           <div className="flex items-center gap-2">
             <Toggle checked={asBool(fw.data?.port_forward_switch)} loading={busy === 'pf'} onChange={togglePfSwitch} />
             <Button size="sm" icon={<Plus size={13} />} onClick={() => setAddOpen(true)}>
-              添加
+              {t('common.add')}
             </Button>
           </div>
         }
       >
         {pfRules.length === 0 ? (
-          <EmptyState text="暂无端口转发规则" />
+          <EmptyState text={t('router.noPf')} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-400">
-                  <th className="pb-2 font-medium">名称</th>
-                  <th className="pb-2 font-medium">协议</th>
-                  <th className="pb-2 font-medium">外部端口</th>
-                  <th className="pb-2 font-medium">内部地址</th>
-                  <th className="pb-2 font-medium">内部端口</th>
-                  <th className="pb-2 font-medium">状态</th>
-                  <th className="pb-2 text-right font-medium">操作</th>
+                  <th className="pb-2 font-medium">{t('router.colName')}</th>
+                  <th className="pb-2 font-medium">{t('router.colProto')}</th>
+                  <th className="pb-2 font-medium">{t('router.colExtPort')}</th>
+                  <th className="pb-2 font-medium">{t('router.colIntIp')}</th>
+                  <th className="pb-2 font-medium">{t('router.colIntPort')}</th>
+                  <th className="pb-2 font-medium">{t('router.colState')}</th>
+                  <th className="pb-2 text-right font-medium">{t('cells.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -711,10 +714,10 @@ function FirewallTab() {
                     <td className="tabular py-2 pr-2">{r.wan_port}</td>
                     <td className="tabular py-2 pr-2 font-mono text-xs">{r.lan_ip}</td>
                     <td className="tabular py-2 pr-2">{r.lan_port}</td>
-                    <td className="py-2 pr-2">{r.enabled ? <Badge tone="green">启用</Badge> : <Badge tone="slate">停用</Badge>}</td>
+                    <td className="py-2 pr-2">{r.enabled ? <Badge tone="green">{t('common.enabled')}</Badge> : <Badge tone="slate">{t('common.disabled')}</Badge>}</td>
                     <td className="py-2 text-right">
                       <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} loading={deleting === r.id} onClick={() => delRule(r)}>
-                        删除
+                        {t('common.delete')}
                       </Button>
                     </td>
                   </tr>
@@ -726,21 +729,21 @@ function FirewallTab() {
       </Card>
 
       {/* 过滤规则（只读） */}
-      <Card title="MAC/IP/端口过滤规则" icon={<ListFilter size={15} />} extra={<Badge tone="slate">只读</Badge>}>
+      <Card title={t('router.filterRulesCard')} icon={<ListFilter size={15} />} extra={<Badge tone="slate">{t('router.readOnly')}</Badge>}>
         {filterRules.length === 0 ? (
-          <EmptyState text="暂无过滤规则" />
+          <EmptyState text={t('router.noFilterRules')} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-400">
-                  <th className="pb-2 font-medium">源 MAC</th>
-                  <th className="pb-2 font-medium">源 IP</th>
-                  <th className="pb-2 font-medium">源端口</th>
-                  <th className="pb-2 font-medium">目的 IP</th>
-                  <th className="pb-2 font-medium">目的端口</th>
-                  <th className="pb-2 font-medium">协议</th>
-                  <th className="pb-2 font-medium">状态</th>
+                  <th className="pb-2 font-medium">{t('router.colSrcMac')}</th>
+                  <th className="pb-2 font-medium">{t('router.colSrcIp')}</th>
+                  <th className="pb-2 font-medium">{t('router.colSrcPort')}</th>
+                  <th className="pb-2 font-medium">{t('router.colDstIp')}</th>
+                  <th className="pb-2 font-medium">{t('router.colDstPort')}</th>
+                  <th className="pb-2 font-medium">{t('router.colProto')}</th>
+                  <th className="pb-2 font-medium">{t('router.colState')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -752,7 +755,7 @@ function FirewallTab() {
                     <td className="tabular py-2 pr-2 font-mono text-xs">{r.dest_ip || '--'}</td>
                     <td className="tabular py-2 pr-2">{r.dest_port || '--'}</td>
                     <td className="py-2 pr-2 uppercase">{r.protocol || '--'}</td>
-                    <td className="py-2">{asBool(r.enabled) ? <Badge tone="green">启用</Badge> : <Badge tone="slate">停用</Badge>}</td>
+                    <td className="py-2">{asBool(r.enabled) ? <Badge tone="green">{t('common.enabled')}</Badge> : <Badge tone="slate">{t('common.disabled')}</Badge>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -765,23 +768,23 @@ function FirewallTab() {
       <Modal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        title="添加端口转发规则"
+        title={t('router.addPfTitle')}
         footer={
           <>
             <Button variant="secondary" onClick={() => setAddOpen(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button loading={adding} onClick={addRule}>
-              添加
+              {t('common.add')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <Field label="规则名称">
-            <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="如 Web 服务" />
+          <Field label={t('sms.ruleName')}>
+            <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder={t('router.ruleNamePh')} />
           </Field>
-          <Field label="协议">
+          <Field label={t('router.colProto')}>
             <Select value={fProto} onChange={(e) => setFProto(e.target.value)}>
               <option value="tcp">TCP</option>
               <option value="udp">UDP</option>
@@ -789,14 +792,14 @@ function FirewallTab() {
             </Select>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="外部端口">
+            <Field label={t('router.colExtPort')}>
               <Input value={fWanPort} onChange={(e) => setFWanPort(e.target.value)} inputMode="numeric" placeholder="8080" />
             </Field>
-            <Field label="内部端口">
+            <Field label={t('router.colIntPort')}>
               <Input value={fLanPort} onChange={(e) => setFLanPort(e.target.value)} inputMode="numeric" placeholder="80" />
             </Field>
           </div>
-          <Field label="内部主机 IP">
+          <Field label={t('router.colIntIp')}>
             <Input value={fLanIp} onChange={(e) => setFLanIp(e.target.value)} className="font-mono" placeholder="192.168.0.x" />
           </Field>
         </div>
@@ -808,13 +811,14 @@ function FirewallTab() {
 /* ---------- VPN 透传 ---------- */
 
 function VpnTab() {
+  const { t } = useI18n()
   const q = useAsync(() => api.get('/api/router/vpn'), [])
   const [busy, setBusy] = useState<string | null>(null)
 
   const items = [
-    { key: 'ipsec_passthrough', label: 'IPsec 透传', desc: '允许 IPsec VPN 连接穿透 NAT' },
-    { key: 'pptp_passthrough', label: 'PPTP 透传', desc: '允许 PPTP VPN 连接穿透 NAT' },
-    { key: 'l2tp_passthrough', label: 'L2TP 透传', desc: '允许 L2TP VPN 连接穿透 NAT' },
+    { key: 'ipsec_passthrough', label: t('router.vpnIpsec'), desc: t('router.vpnIpsecDesc') },
+    { key: 'pptp_passthrough', label: t('router.vpnPptp'), desc: t('router.vpnPptpDesc') },
+    { key: 'l2tp_passthrough', label: t('router.vpnL2tp'), desc: t('router.vpnL2tpDesc') },
   ] as const
 
   const toggle = async (key: (typeof items)[number]['key'], v: boolean) => {
@@ -832,7 +836,7 @@ function VpnTab() {
         l2tp_passthrough: cur.l2tp_passthrough ? '1' : '0',
       })
       if (q.data) q.setData({ ...q.data, [key]: v ? '1' : '0' })
-      toast.success('VPN 透传设置已保存')
+      toast.success(t('router.vpnSaved'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -841,7 +845,7 @@ function VpnTab() {
   }
 
   return (
-    <Card title="VPN 透传" icon={<KeyRound size={15} />}>
+    <Card title={t('router.tabVpn')} icon={<KeyRound size={15} />}>
       <TabBody q={q}>
         <div className="divide-y divide-slate-100 dark:divide-white/5">
           {items.map((it) => (
@@ -862,6 +866,7 @@ function VpnTab() {
 /* ---------- QoS ---------- */
 
 function QosTab() {
+  const { t } = useI18n()
   const q = useAsync(() => api.get('/api/router/qos'), [])
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -883,7 +888,7 @@ function QosTab() {
     try {
       await api.put('/api/router/qos', { qos_switch: v ? '1' : '0' })
       if (q.data) q.setData({ ...q.data, qos_switch: v ? '1' : '0' })
-      toast.success(v ? 'QoS 已开启' : 'QoS 已关闭')
+      toast.success(v ? t('router.qosOn') : t('router.qosOff'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -899,7 +904,7 @@ function QosTab() {
         ...(hasUp ? { upstream_bandwidth: up } : {}),
         ...(hasDown ? { downstream_bandwidth: down } : {}),
       })
-      toast.success('QoS 设置已保存')
+      toast.success(t('router.qosSaved'))
       q.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -909,33 +914,33 @@ function QosTab() {
   }
 
   return (
-    <Card title="QoS 带宽控制" icon={<Gauge size={15} />}>
+    <Card title={t('router.qosCard')} icon={<Gauge size={15} />}>
       <TabBody q={q}>
-        <Field label="启用 QoS" inline>
+        <Field label={t('router.enableQos')} inline>
           <Toggle checked={asBool(q.data?.qos_switch)} loading={busy} onChange={toggle} />
         </Field>
         {hasUp || hasDown ? (
           <div className="mt-3 space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               {hasUp && (
-                <Field label="上行带宽" hint="单位以固件返回为准（通常为 Kbps）">
+                <Field label={t('router.upBw')} hint={t('router.bwHint')}>
                   <Input value={up} onChange={(e) => setUp(e.target.value)} inputMode="numeric" />
                 </Field>
               )}
               {hasDown && (
-                <Field label="下行带宽" hint="单位以固件返回为准（通常为 Kbps）">
+                <Field label={t('router.downBw')} hint={t('router.bwHint')}>
                   <Input value={down} onChange={(e) => setDown(e.target.value)} inputMode="numeric" />
                 </Field>
               )}
             </div>
             <div className="flex justify-end">
               <Button icon={<Save size={14} />} loading={saving} onClick={save}>
-                保存
+                {t('common.save')}
               </Button>
             </div>
           </div>
         ) : (
-          <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">当前固件仅提供 QoS 总开关，无带宽参数。</p>
+          <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">{t('router.qosSwitchOnly')}</p>
         )}
       </TabBody>
     </Card>
@@ -953,6 +958,7 @@ const TELEMETRY_DOMAINS = [
 ]
 
 function DomainFilterTab() {
+  const { t } = useI18n()
   const q = useAsync(() => api.get('/api/router/domain-filter'), [])
   const [newDomain, setNewDomain] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -972,7 +978,7 @@ function DomainFilterTab() {
     try {
       await api.put('/api/router/domain-filter', { enable: v ? '1' : '0' })
       if (q.data) q.setData({ ...q.data, enable: v ? '1' : '0' })
-      toast.success(v ? '域名过滤已开启' : '域名过滤已关闭')
+      toast.success(v ? t('router.dfOn') : t('router.dfOff'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -985,7 +991,7 @@ function DomainFilterTab() {
     try {
       await api.put('/api/router/domain-filter', { mode: v })
       if (q.data) q.setData({ ...q.data, mode: v })
-      toast.success(v === 'blacklist' ? '已切换为黑名单模式' : '已切换为白名单模式')
+      toast.success(v === 'blacklist' ? t('router.dfBlacklistToast') : t('router.dfWhitelistToast'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -996,21 +1002,21 @@ function DomainFilterTab() {
   const addDomain = async (domain: string) => {
     const d = domain.trim().toLowerCase()
     if (!d) {
-      toast.error('请输入域名')
+      toast.error(t('router.enterDomain'))
       return false
     }
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) {
-      toast.error('域名格式不正确')
+      toast.error(t('router.badDomain'))
       return false
     }
     if (rules.some((r) => r.domain === d)) {
-      toast.error('该域名已存在')
+      toast.error(t('router.domainDup'))
       return false
     }
     setBusy('add')
     try {
       await api.put('/api/router/domain-filter', { action: 'add', domain: d, enabled: '1' })
-      toast.success(`已添加 ${d}`)
+      toast.success(t('router.domainAdded', { domain: d }))
       q.refresh()
       return true
     } catch (e: any) {
@@ -1025,7 +1031,7 @@ function DomainFilterTab() {
     setBusy(rule.id)
     try {
       await api.put('/api/router/domain-filter', { action: 'delete', id: rule.id })
-      toast.success(`已移除 ${rule.domain}`)
+      toast.success(t('router.domainRemoved', { domain: rule.domain }))
       q.refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -1038,7 +1044,7 @@ function DomainFilterTab() {
     const existing = new Set(rules.map((r) => r.domain))
     const missing = TELEMETRY_DOMAINS.filter((d) => !existing.has(d))
     if (missing.length === 0) {
-      toast.info('内置遥测域名已全部在列表中')
+      toast.info(t('router.telemetryAllPresent'))
       return
     }
     setBusy('telemetry')
@@ -1052,34 +1058,34 @@ function DomainFilterTab() {
       }
     }
     setBusy(null)
-    if (added > 0) toast.success(`已屏蔽 ${added} 个遥测域名`)
+    if (added > 0) toast.success(t('router.telemetryBlocked', { n: added }))
     q.refresh()
   }
 
   return (
     <div className="space-y-4">
-      <Card title="域名过滤（遥测屏蔽）" icon={<ListFilter size={15} />}>
+      <Card title={t('router.dfCard')} icon={<ListFilter size={15} />}>
         <TabBody q={q}>
           <div className="divide-y divide-slate-100 dark:divide-white/5">
-            <Field label="启用域名过滤" inline>
+            <Field label={t('router.enableDf')} inline>
               <Toggle checked={enabled} loading={busy === 'enable'} onChange={toggleEnable} />
             </Field>
-            <Field label="过滤模式" inline>
+            <Field label={t('router.filterMode')} inline>
               <Select className="w-36" value={mode} disabled={busy === 'mode'} onChange={(e) => changeMode(e.target.value)}>
-                <option value="blacklist">黑名单</option>
-                <option value="whitelist">白名单</option>
+                <option value="blacklist">{t('router.blacklist')}</option>
+                <option value="whitelist">{t('router.whitelist')}</option>
               </Select>
             </Field>
           </div>
           <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-            {mode === 'whitelist' ? '白名单模式：仅允许访问列表中的域名。' : '黑名单模式：拦截列表中的域名。'}
+            {mode === 'whitelist' ? t('router.dfWhitelistDesc') : t('router.dfBlacklistDesc')}
           </p>
 
           <div className="mt-3 flex items-center gap-2">
             <Input
               value={newDomain}
               onChange={(e) => setNewDomain(e.target.value)}
-              placeholder="如 example.com"
+              placeholder="example.com"
               className="font-mono"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -1094,12 +1100,12 @@ function DomainFilterTab() {
               loading={busy === 'add'}
               onClick={() => addDomain(newDomain).then((ok) => ok && setNewDomain(''))}
             >
-              添加
+              {t('common.add')}
             </Button>
           </div>
 
           {rules.length === 0 ? (
-            <EmptyState text="暂无过滤域名" />
+            <EmptyState text={t('router.noDomains')} />
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
               {rules.map((r) => (
@@ -1110,7 +1116,7 @@ function DomainFilterTab() {
                   {r.domain}
                   <button
                     type="button"
-                    title="删除"
+                    title={t('common.delete')}
                     disabled={busy === r.id}
                     onClick={() => removeDomain(r)}
                     className="rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-300 hover:text-slate-600 disabled:opacity-50 dark:hover:bg-white/20 dark:hover:text-slate-200"
@@ -1125,16 +1131,16 @@ function DomainFilterTab() {
       </Card>
 
       <Card
-        title="内置遥测域名"
+        title={t('router.telemetryCard')}
         icon={<Shield size={15} />}
         extra={
           <Button size="sm" variant="secondary" icon={<ShieldCheck size={13} />} loading={busy === 'telemetry'} onClick={blockAllTelemetry}>
-            一键屏蔽全部
+            {t('router.blockAllTelemetry')}
           </Button>
         }
       >
         <p className="mb-2 text-xs text-slate-400 dark:text-slate-500">
-          以下为设备固件内置的 ZTE 遥测/云服务域名，屏蔽后可减少隐私数据上报。
+          {t('router.telemetryDesc')}
         </p>
         <div className="flex flex-wrap gap-2">
           {TELEMETRY_DOMAINS.map((d) => {
@@ -1143,7 +1149,7 @@ function DomainFilterTab() {
               <button
                 key={d}
                 type="button"
-                title={blocked ? '已在过滤列表中' : '点击添加到过滤列表'}
+                title={blocked ? t('router.inListHint') : t('router.addBlockHint')}
                 onClick={() => !blocked && addDomain(d)}
                 className={`rounded-full px-3 py-1 font-mono text-xs transition-colors ${
                   blocked
@@ -1165,20 +1171,21 @@ function DomainFilterTab() {
 /* ---------- 页面 ---------- */
 
 export default function RouterPage() {
+  const { t } = useI18n()
   const [tab, setTab] = useState('dns')
   return (
     <div className="space-y-4">
-      <PageHeader title="路由设置" desc="DNS · LAN/DHCP · 防火墙 · VPN 透传 · QoS · 域名过滤" />
+      <PageHeader title={t('router.title')} desc={t('router.desc')} />
       <Tabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { key: 'dns', label: 'DNS', icon: <Globe size={14} /> },
-          { key: 'lan', label: 'LAN/DHCP', icon: <Network size={14} /> },
-          { key: 'firewall', label: '防火墙', icon: <Shield size={14} /> },
-          { key: 'vpn', label: 'VPN 透传', icon: <KeyRound size={14} /> },
-          { key: 'qos', label: 'QoS', icon: <Gauge size={14} /> },
-          { key: 'filter', label: '域名过滤', icon: <ListFilter size={14} /> },
+          { key: 'dns', label: t('router.tabDns'), icon: <Globe size={14} /> },
+          { key: 'lan', label: t('router.tabLan'), icon: <Network size={14} /> },
+          { key: 'firewall', label: t('router.tabFw'), icon: <Shield size={14} /> },
+          { key: 'vpn', label: t('router.tabVpn'), icon: <KeyRound size={14} /> },
+          { key: 'qos', label: t('router.tabQos'), icon: <Gauge size={14} /> },
+          { key: 'filter', label: t('router.tabFilter'), icon: <ListFilter size={14} /> },
         ]}
       />
       {tab === 'dns' && <DnsTab />}

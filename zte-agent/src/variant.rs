@@ -41,6 +41,17 @@ impl Variant {
             Variant::Unknown => "未知",
         }
     }
+
+    /// Localized label for the router's active language.
+    pub fn localized_label(self, lang: crate::i18n::Lang) -> &'static str {
+        let key = match self {
+            Variant::International => "diag.variant.international",
+            Variant::HongKong => "diag.variant.hongkong",
+            Variant::Mainland => "diag.variant.mainland",
+            Variant::Unknown => "diag.variant.unknown",
+        };
+        crate::i18n::tr(lang, key)
+    }
 }
 
 /// Classify a `wa_inner_version` string. Case-insensitive and tolerant of the
@@ -80,9 +91,10 @@ pub fn detect() -> Variant {
 pub fn snapshot() -> Value {
     let fw = firmware_version();
     let v = classify(&fw);
+    let lang = crate::i18n::current();
     json!({
         "variant": v.code(),
-        "variant_label": v.label(),
+        "variant_label": v.localized_label(lang),
         "firmware": fw,
     })
 }

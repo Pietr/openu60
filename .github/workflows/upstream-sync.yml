@@ -1,0 +1,211 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    # Check upstream daily at 05:00 UTC
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (do not push branches or create/update PR)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Sync with Yakultt-t/openu60
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Fetch upstream and update sync/upstream-main
+        id: fetch
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/Yakultt-t/openu60.git
+          git fetch upstream main --no-tags
+
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          UPSTREAM_SHORT=$(git rev-parse --short upstream/main)
+          BASE_SHA=$(git merge-base main upstream/main)
+          AHEAD_COUNT=$(git rev-list --count "${BASE_SHA}..upstream/main")
+
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_short=$UPSTREAM_SHORT" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "ahead_count=$AHEAD_COUNT" >> "$GITHUB_OUTPUT"
+
+          if [ "$DRY_RUN" != "true" ]; then
+            git branch -f sync/upstream-main upstream/main
+            git push origin sync/upstream-main --force-with-lease || git push origin sync/upstream-main --force
+          fi
+
+          if [ "$AHEAD_COUNT" = "0" ]; then
+            echo "has_updates=false" >> "$GITHUB_OUTPUT"
+            echo "Already up to date with upstream/main ($UPSTREAM_SHORT)."
+            exit 0
+          fi
+          echo "has_updates=true" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect upstream releases & changes
+        id: inspect
+        if: steps.fetch.outputs.has_updates == 'true'
+        run: |
+          BASE_SHA="${{ steps.fetch.outputs.base_sha }}"
+          UPSTREAM_SHA="${{ steps.fetch.outputs.upstream_sha }}"
+
+          # Latest upstream release metadata via GitHub API (read-only)
+          UPSTREAM_LATEST_TAG=$(curl -fsSL https://api.github.com/repos/Yakultt-t/openu60/releases | python3 -c "
+          import json, sys
+          rels = json.load(sys.stdin)
+          for r in rels:
+              if not r.get('draft') and r.get('tag_name', '').startswith('installer-v'):
+                  print(r['tag_name'])
+                  break
+          " || echo "unknown")
+          ROUTER_BUILD=$(curl -fsSL https://github.com/Yakultt-t/openu60/releases/download/router-update/manifest.json | python3 -c "
+          import json, sys
+          m = json.load(sys.stdin)
+          print(f\"{m.get('version','?')} (build {m.get('build','?')})\")
+          " || echo "unknown")
+
+          echo "upstream_tag=$UPSTREAM_LATEST_TAG" >> "$GITHUB_OUTPUT"
+          echo "router_build=$ROUTER_BUILD" >> "$GITHUB_OUTPUT"
+
+          git log --oneline "${BASE_SHA}..${UPSTREAM_SHA}" > /tmp/upstream_commits.txt
+          git diff --name-only "${BASE_SHA}..${UPSTREAM_SHA}" > /tmp/upstream_files.txt
+
+          # Check if user-facing files changed (translation review hint)
+          NEEDS_I18N=false
+          if grep -qE '^(screen/|web-admin/|desktop/|zte-agent/src/(device_alerts|push|diag_status|data_guard|variant|update|sms_forward)\.rs|README)' /tmp/upstream_files.txt; then
+            NEEDS_I18N=true
+          fi
+          echo "needs_i18n=$NEEDS_I18N" >> "$GITHUB_OUTPUT"
+
+      - name: Test merge without modifying main
+        id: merge_test
+        if: steps.fetch.outputs.has_updates == 'true'
+        run: |
+          UPSTREAM_SHA="${{ steps.fetch.outputs.upstream_sha }}"
+          UPSTREAM_SHORT="${{ steps.fetch.outputs.upstream_short }}"
+          BRANCH="chore/upstream-sync-${UPSTREAM_SHORT}"
+          echo "sync_branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
+          git checkout -b "$BRANCH" main
+          set +e
+          git merge --no-commit --no-ff "$UPSTREAM_SHA" > /tmp/merge_out.txt 2>&1
+          RC=$?
+          set -e
+
+          if [ "$RC" -eq 0 ]; then
+            echo "conflicts=false" >> "$GITHUB_OUTPUT"
+            git commit -m "chore(sync): merge upstream Yakultt-t/openu60 @ ${UPSTREAM_SHORT}"
+          else
+            echo "conflicts=true" >> "$GITHUB_OUTPUT"
+            git diff --name-only --diff-filter=U > /tmp/conflict_files.txt || true
+            git merge --abort
+          fi
+
+      - name: Run i18n check, web build & tests on clean merge
+        id: test_build
+        if: steps.fetch.outputs.has_updates == 'true' && steps.merge_test.outputs.conflicts == 'false'
+        continue-on-error: true
+        run: |
+          python3 scripts/ci/check_i18n.py
+          (cd web-admin && npx -y pnpm@11.3.0 install --frozen-lockfile && npx -y pnpm@11.3.0 build)
+          cargo test --workspace --locked
+
+      - name: Push branch and open Pull Request
+        if: steps.fetch.outputs.has_updates == 'true' && (inputs.dry_run || false) == false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CONFLICTS="${{ steps.merge_test.outputs.conflicts }}"
+          UPSTREAM_SHORT="${{ steps.fetch.outputs.upstream_short }}"
+          UPSTREAM_SHA="${{ steps.fetch.outputs.upstream_sha }}"
+          AHEAD="${{ steps.fetch.outputs.ahead_count }}"
+          UPSTREAM_TAG="${{ steps.inspect.outputs.upstream_tag }}"
+          ROUTER_BUILD="${{ steps.inspect.outputs.router_build }}"
+          NEEDS_I18N="${{ steps.inspect.outputs.needs_i18n }}"
+          BUILD_OK="${{ steps.test_build.outcome }}"
+
+          if [ "$CONFLICTS" = "false" ]; then
+            HEAD_BRANCH="${{ steps.merge_test.outputs.sync_branch }}"
+            git push origin "$HEAD_BRANCH" --force
+            CONFLICT_MSG="No merge conflicts detected."
+          else
+            HEAD_BRANCH="sync/upstream-main"
+            CONFLICT_MSG="Merge conflicts detected — manual resolution required. Fork localization files were NOT overwritten."
+          fi
+
+          python3 - <<'PY' > /tmp/pr_body.md
+          import os, pathlib
+
+          commits = pathlib.Path("/tmp/upstream_commits.txt").read_text().strip().splitlines()
+          files = pathlib.Path("/tmp/upstream_files.txt").read_text().strip().splitlines()
+          conflict_path = pathlib.Path("/tmp/conflict_files.txt")
+          conflicts_list = conflict_path.read_text().strip().splitlines() if conflict_path.exists() else []
+
+          commits_md = "\n".join(f"- `{c}`" for c in commits[:30])
+          if len(commits) > 30:
+              commits_md += f"\n- ... and {len(commits) - 30} more commit(s)"
+
+          files_md = "\n".join(f"- `{f}`" for f in files[:60])
+          if len(files) > 60:
+              files_md += f"\n- ... and {len(files) - 60} more file(s)"
+
+          conflicts_md = "\n".join(f"- `{f}`" for f in conflicts_list) if conflicts_list else "None"
+
+          has_conflicts = os.environ["CONFLICTS"] == "true"
+          needs_i18n = os.environ["NEEDS_I18N"] == "true"
+          build_ok = os.environ.get("BUILD_OK", "skipped")
+
+          if has_conflicts:
+              build_status = "Skipped (merge conflicts must be resolved manually first)"
+          elif build_ok == "success":
+              build_status = "Passed (`check_i18n.py`, `web-admin` build, `cargo test --workspace`)"
+          else:
+              build_status = f"FAILED (`{build_ok}`) — do not merge until fixed"
+
+          body = f"""## Upstream Sync Report (`Yakultt-t/openu60`)
+
+          - **Upstream commit**: `{os.environ['UPSTREAM_SHA']}` (`{os.environ['UPSTREAM_SHORT']}`)
+          - **New commits**: {os.environ['AHEAD']}
+          - **Latest upstream installer tag**: `{os.environ['UPSTREAM_TAG']}`
+          - **Latest upstream router-update**: `{os.environ['ROUTER_BUILD']}`
+          - **Conflict status**: {"CONFLICTS DETECTED" if has_conflicts else "Clean merge"}
+          - **Translation review needed**: {"Yes — upstream modified UI/user-facing files; check `locales/`" if needs_i18n else "Unlikely (no UI/user-facing paths touched)"}
+          - **Build & tests**: {build_status}
+
+          ### Conflicting Files
+          {conflicts_md}
+
+          {"### Manual Resolution Steps\n```bash\ngit fetch origin\ngit fetch upstream\ngit checkout -b fix/upstream-sync-" + os.environ['UPSTREAM_SHORT'] + " origin/main\ngit merge upstream/main\n# Resolve conflicts while keeping locales/ and i18n adapters intact\npython3 scripts/ci/check_i18n.py\n```\n" if has_conflicts else ""}
+          ### What's New in Upstream
+          {commits_md}
+
+          ### Changed Files ({len(files)})
+          {files_md}
+          """
+          print(body)
+          PY
+
+          TITLE="chore(sync): upstream Yakultt-t/openu60 @ ${UPSTREAM_SHORT} (${UPSTREAM_TAG})"
+          EXISTING=$(gh pr list --base main --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --title "$TITLE" --body-file /tmp/pr_body.md
+          else
+            gh pr create --base main --head "$HEAD_BRANCH" --title "$TITLE" --body-file /tmp/pr_body.md
+          fi

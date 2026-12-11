@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { tGlobal } from '../i18n'
 
 /** 一次性异步加载 */
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
@@ -15,7 +16,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
       setData(d)
       setError(null)
     } catch (e: any) {
-      setError(e?.message || '加载失败')
+      setError(e?.message || tGlobal('api.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -100,7 +101,7 @@ export function usePolledData<T>(
       setData(d)
       setError(null)
     } catch (e: any) {
-      setError(e?.message || '加载失败')
+      setError(e?.message || tGlobal('api.loadFailed'))
     } finally {
       setLoading(false)
     }

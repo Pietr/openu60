@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Wifi as WifiIcon, Users, Eye, EyeOff, RefreshCw, Save, ShieldCheck } from 'lucide-react'
 import { api, fetchAll } from '../lib/api'
 import { useAsync } from '../lib/hooks'
-import { num, num0, fmtUptime } from '../lib/format'
+import { num, fmtUptime } from '../lib/format'
+import { useI18n, tGlobal } from '../i18n'
 import {
   PageHeader,
   Card,
@@ -34,10 +35,9 @@ interface Opt {
   label: string
 }
 
-/** 若当前值不在选项中则追加，保证 Select 能正确显示设备原值 */
 function withCurrent(options: Opt[], current: string): Opt[] {
   if (current && !options.some((o) => o.value === current)) {
-    return [...options, { value: current, label: `当前（${current}）` }]
+    return [...options, { value: current, label: tGlobal('net.currentVal', { val: current }) }]
   }
   return options
 }
@@ -47,43 +47,51 @@ function normChannel(v: unknown): string {
   return s === '' || s === '0' ? 'auto' : s
 }
 
-/* ---------- 选项（以 iOS WiFi 页面为准） ---------- */
+function encOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: 'none', label: t('wifi.encNone') },
+    { value: 'psk+tkip', label: 'WPA-PSK / TKIP' },
+    { value: 'psk+ccmp', label: 'WPA-PSK / AES' },
+    { value: 'psk2+ccmp', label: 'WPA2-PSK / AES' },
+    { value: 'psk-mixed+ccmp', label: t('wifi.encMixedWpa') },
+    { value: 'sae', label: 'WPA3-SAE' },
+    { value: 'sae-mixed', label: t('wifi.encMixedWpa3') },
+  ]
+}
 
-const ENC_OPTIONS: Opt[] = [
-  { value: 'none', label: '无加密（开放）' },
-  { value: 'psk+tkip', label: 'WPA-PSK / TKIP' },
-  { value: 'psk+ccmp', label: 'WPA-PSK / AES' },
-  { value: 'psk2+ccmp', label: 'WPA2-PSK / AES' },
-  { value: 'psk-mixed+ccmp', label: 'WPA / WPA2 混合' },
-  { value: 'sae', label: 'WPA3-SAE' },
-  { value: 'sae-mixed', label: 'WPA2 / WPA3 混合' },
-]
+function ch2gOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: 'auto', label: t('common.auto') },
+    ...Array.from({ length: 13 }, (_, i) => ({ value: String(i + 1), label: t('wifi.chN', { n: i + 1 }) })),
+  ]
+}
 
-const CH_2G: Opt[] = [
-  { value: 'auto', label: '自动' },
-  ...Array.from({ length: 13 }, (_, i) => ({ value: String(i + 1), label: `信道 ${i + 1}` })),
-]
+function ch5gOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: 'auto', label: t('common.auto') },
+    ...['36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165'].map(
+      (v) => ({ value: v, label: t('wifi.chN', { n: v }) }),
+    ),
+  ]
+}
 
-const CH_5G: Opt[] = [
-  { value: 'auto', label: '自动' },
-  ...['36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165'].map(
-    (v) => ({ value: v, label: `信道 ${v}` }),
-  ),
-]
+function ht2gOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: 'auto', label: t('common.auto') },
+    { value: 'EHT20', label: '20 MHz' },
+    { value: 'EHT40', label: '40 MHz' },
+  ]
+}
 
-const HT_2G: Opt[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'EHT20', label: '20 MHz' },
-  { value: 'EHT40', label: '40 MHz' },
-]
-
-const HT_5G: Opt[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'EHT20', label: '20 MHz' },
-  { value: 'EHT40', label: '40 MHz' },
-  { value: 'EHT80', label: '80 MHz' },
-  { value: 'EHT160', label: '160 MHz' },
-]
+function ht5gOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: 'auto', label: t('common.auto') },
+    { value: 'EHT20', label: '20 MHz' },
+    { value: 'EHT40', label: '40 MHz' },
+    { value: 'EHT80', label: '80 MHz' },
+    { value: 'EHT160', label: '160 MHz' },
+  ]
+}
 
 const TX_OPTIONS: Opt[] = [
   { value: '25', label: '25%' },
@@ -92,18 +100,18 @@ const TX_OPTIONS: Opt[] = [
   { value: '100', label: '100%' },
 ]
 
-const GUEST_TIME_OPTIONS: Opt[] = [
-  { value: '0', label: '不限时长' },
-  { value: '30', label: '30 分钟' },
-  { value: '60', label: '1 小时' },
-  { value: '120', label: '2 小时' },
-  { value: '240', label: '4 小时' },
-  { value: '480', label: '8 小时' },
-  { value: '720', label: '12 小时' },
-  { value: '1440', label: '24 小时' },
-]
-
-/* ---------- 密码输入框（眼睛图标切换可见） ---------- */
+function guestTimeOptions(t: (k: string, v?: any) => string): Opt[] {
+  return [
+    { value: '0', label: t('wifi.guestUnlimited') },
+    { value: '30', label: t('wifi.guestMins', { n: 30 }) },
+    { value: '60', label: t('wifi.guestHour1') },
+    { value: '120', label: t('wifi.guestHours', { n: 2 }) },
+    { value: '240', label: t('wifi.guestHours', { n: 4 }) },
+    { value: '480', label: t('wifi.guestHours', { n: 8 }) },
+    { value: '720', label: t('wifi.guestHours', { n: 12 }) },
+    { value: '1440', label: t('wifi.guestHours', { n: 24 }) },
+  ]
+}
 
 function PasswordInput({
   value,
@@ -114,6 +122,7 @@ function PasswordInput({
   onChange: (v: string) => void
   placeholder?: string
 }) {
+  const { t } = useI18n()
   const [show, setShow] = useState(false)
   return (
     <div className="relative">
@@ -127,7 +136,7 @@ function PasswordInput({
       />
       <button
         type="button"
-        title={show ? '隐藏密码' : '显示密码'}
+        title={show ? t('wifi.hidePwd') : t('wifi.showPwd')}
         onClick={() => setShow(!show)}
         className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
       >
@@ -136,8 +145,6 @@ function PasswordInput({
     </div>
   )
 }
-
-/* ---------- 频段卡片 ---------- */
 
 interface BandFields {
   ssid: string
@@ -178,7 +185,8 @@ function BandSection({
   onToggleRadio: (v: boolean) => void
   onSave: () => void
 }) {
-  const encOpts = useMemo(() => withCurrent(ENC_OPTIONS, fields.enc), [fields.enc])
+  const { t } = useI18n()
+  const encOpts = useMemo(() => withCurrent(encOptions(t), fields.enc), [t, fields.enc])
   const chOpts = useMemo(() => withCurrent(channelOptions, fields.channel), [channelOptions, fields.channel])
   const htOpts = useMemo(() => withCurrent(htOptions, fields.htmode), [htOptions, fields.htmode])
   const txOpts = useMemo(() => withCurrent(TX_OPTIONS, fields.txpower), [fields.txpower])
@@ -189,7 +197,7 @@ function BandSection({
       icon={icon}
       extra={
         <span className="flex items-center gap-2">
-          <span className="text-xs text-slate-400">{enabled ? '已启用' : '已停用'}</span>
+          <span className="text-xs text-slate-400">{enabled ? t('common.enabled') : t('common.disabled')}</span>
           <Toggle checked={enabled} loading={radioBusy} onChange={onToggleRadio} />
         </span>
       }
@@ -198,11 +206,11 @@ function BandSection({
         <Field label="SSID">
           <Input value={fields.ssid} onChange={(e) => onPatch({ ssid: e.target.value })} maxLength={32} />
         </Field>
-        <Field label="密码" hint={fields.enc === 'none' ? '当前为开放网络，无需密码' : 'WPA 密码需 8-63 位'}>
-          <PasswordInput value={fields.key} onChange={(v) => onPatch({ key: v })} placeholder="8-63 位" />
+        <Field label={t('net.password')} hint={fields.enc === 'none' ? t('wifi.openHint') : t('wifi.wpaHint')}>
+          <PasswordInput value={fields.key} onChange={(v) => onPatch({ key: v })} placeholder={t('wifi.keyPh')} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="加密方式">
+          <Field label={t('wifi.enc')}>
             <Select value={fields.enc} onChange={(e) => onPatch({ enc: e.target.value })}>
               {encOpts.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -212,8 +220,8 @@ function BandSection({
             </Select>
           </Field>
           <Field
-            label="信道"
-            hint={actualChannel ? `实际：信道 ${actualChannel}${actualBw ? ` · ${actualBw}` : ''}` : undefined}
+            label={t('wifi.channel')}
+            hint={actualChannel ? `${t('wifi.actualCh', { ch: actualChannel })}${actualBw ? ` · ${actualBw}` : ''}` : undefined}
           >
             <Select value={fields.channel} onChange={(e) => onPatch({ channel: e.target.value })}>
               {chOpts.map((o) => (
@@ -223,7 +231,7 @@ function BandSection({
               ))}
             </Select>
           </Field>
-          <Field label="频宽">
+          <Field label={t('wifi.bw')}>
             <Select value={fields.htmode} onChange={(e) => onPatch({ htmode: e.target.value })}>
               {htOpts.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -232,7 +240,7 @@ function BandSection({
               ))}
             </Select>
           </Field>
-          <Field label="发射功率">
+          <Field label={t('wifi.txPower')}>
             <Select value={fields.txpower} onChange={(e) => onPatch({ txpower: e.target.value })}>
               {txOpts.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -242,13 +250,13 @@ function BandSection({
             </Select>
           </Field>
         </div>
-        <Field label="隐藏网络（不广播 SSID）" inline>
+        <Field label={t('wifi.hiddenSsid')} inline>
           <Toggle checked={fields.hidden} onChange={(v) => onPatch({ hidden: v })} />
         </Field>
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-white/5">
-          <span className="text-xs text-slate-400">保存后 WiFi 将重新加载，连接可能短暂中断</span>
+          <span className="text-xs text-slate-400">{t('wifi.reloadNote')}</span>
           <Button size="sm" icon={<Save size={13} />} loading={saving} onClick={onSave}>
-            保存
+            {t('common.save')}
           </Button>
         </div>
       </div>
@@ -269,6 +277,7 @@ interface GuestFields {
 }
 
 export default function WifiPage() {
+  const { t } = useI18n()
   const { data, error, loading, refresh } = useAsync(() =>
     fetchAll({
       status: () => api.get('/api/wifi/status'),
@@ -284,8 +293,8 @@ export default function WifiPage() {
     setGlobalBusy(key)
     try {
       await api.put('/api/wifi/settings', { [key]: v ? '1' : '0' })
-      toast.success(v ? '已开启' : '已关闭')
-      if (key === 'wifi_onoff' && !v) toast.info('WiFi 已关闭，请使用有线/其他方式连接管理')
+      toast.success(v ? t('common.on') : t('common.off'))
+      if (key === 'wifi_onoff' && !v) toast.info(t('wifi.wifiOffInfo'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -330,7 +339,7 @@ export default function WifiPage() {
       await api.put('/api/wifi/settings', {
         [band === '2g' ? 'radio2_disabled' : 'radio5_disabled']: enabled ? '0' : '1',
       })
-      toast.success(enabled ? '频段已启用' : '频段已停用')
+      toast.success(enabled ? t('wifi.bandOn') : t('wifi.bandOff'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -355,8 +364,8 @@ export default function WifiPage() {
         [`htmode_${p}`]: f.htmode,
         [`txpower_${p}`]: f.txpower,
       })
-      toast.success('已保存，WiFi 重新加载中')
-      toast.info('连接可能短暂中断，请稍候重连')
+      toast.success(t('wifi.savedReload'))
+      toast.info(t('wifi.reconnectSoon'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -387,15 +396,15 @@ export default function WifiPage() {
   const saveGuest = async (patch: Partial<Record<string, string>>, silent = false) => {
     await api.put('/api/wifi/guest', patch)
     if (!silent) {
-      toast.success('访客网络已保存')
-      toast.info('WiFi 重新加载中，连接可能短暂中断')
+      toast.success(t('wifi.guestSaved'))
+      toast.info(t('wifi.reconnectSoon'))
     }
   }
   const toggleGuest = async (enabled: boolean) => {
     setGuestBusy(true)
     try {
       await saveGuest({ guest_disabled: enabled ? '0' : '1' }, true)
-      toast.success(enabled ? '访客网络已开启' : '访客网络已关闭')
+      toast.success(enabled ? t('wifi.guestOn') : t('wifi.guestOff'))
       setGf((prev) => (prev ? { ...prev, enabled } : prev))
       await refresh()
     } catch (e: any) {
@@ -432,26 +441,26 @@ export default function WifiPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="WiFi 设置"
-        desc="2.4G / 5G 双频与访客网络管理"
+        title={t('wifi.title')}
+        desc={t('wifi.desc')}
         extra={
           <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} onClick={refresh}>
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       />
 
       {/* 全局开关 */}
-      <Card title="无线总览" icon={<WifiIcon size={15} />}>
+      <Card title={t('wifi.overview')} icon={<WifiIcon size={15} />}>
         <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-          <Field label="WiFi 总开关" inline>
+          <Field label={t('wifi.masterSwitch')} inline>
             <Toggle
               checked={asBool(st?.wifi_onoff)}
               loading={globalBusy === 'wifi_onoff'}
               onChange={(v) => toggleGlobal('wifi_onoff', v)}
             />
           </Field>
-          <Field label="双频合一（WiFi 7 MLO）" inline>
+          <Field label={t('wifi.mloSwitch')} inline>
             <Toggle
               checked={asBool(st?.wifi6_switch)}
               loading={globalBusy === 'wifi6_switch'}
@@ -462,7 +471,7 @@ export default function WifiPage() {
             <Users size={14} />
             2.4G <Badge tone="brand">{st?.clients_2g ?? '--'}</Badge>
             5G <Badge tone="brand">{st?.clients_5g ?? '--'}</Badge>
-            共 <Badge tone="green">{st?.clients_total ?? '--'}</Badge>
+            {t('wifi.clientsTotal')} <Badge tone="green">{st?.clients_total ?? '--'}</Badge>
           </span>
         </div>
       </Card>
@@ -471,14 +480,14 @@ export default function WifiPage() {
       <div className="grid items-start gap-3 lg:grid-cols-2">
         {f2 && (
           <BandSection
-            title="2.4GHz 网络"
+            title={t('wifi.band24')}
             icon={<Badge tone="blue">2.4G</Badge>}
             enabled={!asBool(st?.radio2_disabled)}
             fields={f2}
             actualChannel={str(st?.actual_channel_2g)}
             actualBw={str(st?.actual_bw_2g)}
-            channelOptions={CH_2G}
-            htOptions={HT_2G}
+            channelOptions={ch2gOptions(t)}
+            htOptions={ht2gOptions(t)}
             radioBusy={radioBusy === '2g'}
             saving={bandSaving === '2g'}
             onPatch={(p) => setF2({ ...f2, ...p })}
@@ -488,14 +497,14 @@ export default function WifiPage() {
         )}
         {f5 && (
           <BandSection
-            title="5GHz 网络"
+            title={t('wifi.band5')}
             icon={<Badge tone="purple">5G</Badge>}
             enabled={!asBool(st?.radio5_disabled)}
             fields={f5}
             actualChannel={str(st?.actual_channel_5g)}
             actualBw={str(st?.actual_bw_5g)}
-            channelOptions={CH_5G}
-            htOptions={HT_5G}
+            channelOptions={ch5gOptions(t)}
+            htOptions={ht5gOptions(t)}
             radioBusy={radioBusy === '5g'}
             saving={bandSaving === '5g'}
             onPatch={(p) => setF5({ ...f5, ...p })}
@@ -508,11 +517,11 @@ export default function WifiPage() {
       {/* 访客网络 */}
       {gf && (
         <Card
-          title="访客网络"
+          title={t('wifi.guestTitle')}
           icon={<ShieldCheck size={15} />}
           extra={
             <span className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">{gf.enabled ? '已开启' : '已关闭'}</span>
+              <span className="text-xs text-slate-400">{gf.enabled ? t('common.on') : t('common.off')}</span>
               <Toggle checked={gf.enabled} loading={guestBusy} onChange={toggleGuest} />
             </span>
           }
@@ -520,28 +529,28 @@ export default function WifiPage() {
           <div className="space-y-3">
             {gf.enabled && remaining != null && remaining > 0 && (
               <p className="text-xs text-amber-500">
-                访客网络剩余开放时间：{fmtUptime(remaining)}（到期自动关闭）
+                {t('wifi.guestRemaining', { time: fmtUptime(remaining) })}
               </p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="SSID">
                 <Input value={gf.ssid} onChange={(e) => setGf({ ...gf, ssid: e.target.value })} maxLength={32} />
               </Field>
-              <Field label="密码">
-                <PasswordInput value={gf.key} onChange={(v) => setGf({ ...gf, key: v })} placeholder="8-63 位" />
+              <Field label={t('net.password')}>
+                <PasswordInput value={gf.key} onChange={(v) => setGf({ ...gf, key: v })} placeholder={t('wifi.keyPh')} />
               </Field>
-              <Field label="加密方式">
+              <Field label={t('wifi.enc')}>
                 <Select value={gf.enc} onChange={(e) => setGf({ ...gf, enc: e.target.value })}>
-                  {withCurrent(ENC_OPTIONS, gf.enc).map((o) => (
+                  {withCurrent(encOptions(t), gf.enc).map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>
                   ))}
                 </Select>
               </Field>
-              <Field label="开放时长">
+              <Field label={t('wifi.guestDuration')}>
                 <Select value={gf.time} onChange={(e) => setGf({ ...gf, time: e.target.value })}>
-                  {withCurrent(GUEST_TIME_OPTIONS, gf.time).map((o) => (
+                  {withCurrent(guestTimeOptions(t), gf.time).map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>
@@ -550,17 +559,17 @@ export default function WifiPage() {
               </Field>
             </div>
             <div className="flex flex-wrap gap-x-8">
-              <Field label="隐藏网络" inline>
+              <Field label={t('wifi.guestHidden')} inline>
                 <Toggle checked={gf.hidden} onChange={(v) => setGf({ ...gf, hidden: v })} />
               </Field>
-              <Field label="客户端隔离" inline>
+              <Field label={t('wifi.guestIsolate')} inline>
                 <Toggle checked={gf.isolate} onChange={(v) => setGf({ ...gf, isolate: v })} />
               </Field>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-white/5">
-              <span className="text-xs text-slate-400">访客设备无法访问主网络与管理页面</span>
+              <span className="text-xs text-slate-400">{t('wifi.guestNote')}</span>
               <Button size="sm" icon={<Save size={13} />} loading={guestSaving} onClick={submitGuest}>
-                保存
+                {t('common.save')}
               </Button>
             </div>
           </div>

@@ -84,29 +84,29 @@ pub fn draw(c: &mut Canvas, s: &Status, sub: Option<Sub>, scroll: usize, page: u
     hits
 }
 
-fn pager(c: &mut Canvas, hits: &mut Hits, can_up: bool, can_down: bool) {
+fn pager(c: &mut Canvas, s: &Status, hits: &mut Hits, can_up: bool, can_down: bool) {
     if can_up {
-        hits.push((Action::SmsScroll(-1), button(c, 196.0, 44.0, 52.0, 30.0, "上页", Rgba(255, 255, 255, 28))));
+        hits.push((Action::SmsScroll(-1), button(c, 196.0, 44.0, 52.0, 30.0, crate::i18n::tr(s.lang, "sms.prev"), Rgba(255, 255, 255, 28))));
     }
     if can_down {
-        hits.push((Action::SmsScroll(1), button(c, 254.0, 44.0, 52.0, 30.0, "下页", Rgba(255, 255, 255, 28))));
+        hits.push((Action::SmsScroll(1), button(c, 254.0, 44.0, 52.0, 30.0, crate::i18n::tr(s.lang, "sms.next"), Rgba(255, 255, 255, 28))));
     }
 }
 
 fn list(c: &mut Canvas, s: &Status, scroll: usize) -> Hits {
     let mut hits = Hits::new();
-    header(c, "短信");
+    header(c, crate::i18n::tr(s.lang, "sms.title"));
     let all = threads(s);
     let (x, w) = (14.0, 292.0);
     if all.is_empty() {
         c.glass(x, 84.0, w, 70.0, 16.0);
-        let note = if s.sms_loaded { "还没有短信" } else { "正在读取短信…" };
+        let note = if s.sms_loaded { crate::i18n::tr(s.lang, "sms.empty") } else { crate::i18n::tr(s.lang, "sms.loading") };
         c.text(FontId::Sans, note, 160.0, 124.0, 13.0, palette::DIM, Align::Center);
         return hits;
     }
     let pages = all.len().div_ceil(LIST_ROWS);
     let page = scroll.min(pages - 1);
-    pager(c, &mut hits, page > 0, page + 1 < pages);
+    pager(c, s, &mut hits, page > 0, page + 1 < pages);
     for (i, t) in all.iter().skip(page * LIST_ROWS).take(LIST_ROWS).enumerate() {
         let y = 84.0 + i as f32 * 62.0;
         c.glass(x, y, w, 56.0, 14.0);
@@ -118,7 +118,7 @@ fn list(c: &mut Canvas, s: &Status, scroll: usize) -> Hits {
         let time_w = c.text(FontId::Sans, &last.time, x + w - 12.0, y + 22.0, 10.0, palette::DIM, Align::Right);
         let number = ellipsize(c.fonts, t.number, 14.0, w - 44.0 - time_w);
         c.text(FontId::Sans, &number, name_x, y + 23.0, 14.0, if t.unread > 0 { palette::WHITE } else { palette::TEXT }, Align::Left);
-        let prefix = if last.incoming { "" } else { "我：" };
+        let prefix = if last.incoming { "" } else { crate::i18n::tr(s.lang, "sms.me_prefix") };
         let preview = ellipsize(c.fonts, &format!("{prefix}{}", last.text), 11.0, w - 34.0);
         c.text(FontId::Sans, &preview, name_x, y + 43.0, 11.0, palette::DIM, Align::Left);
         hits.push((Action::SmsOpen(t.key), [x, y, w, 56.0]));
@@ -136,7 +136,7 @@ fn thread(c: &mut Canvas, s: &Status, key: u64, scroll: usize) -> Hits {
     let mut hits = Hits::new();
     let all = threads(s);
     let Some(t) = all.iter().find(|t| t.key == key) else {
-        back_header(c, "短信", &mut hits);
+        back_header(c, crate::i18n::tr(s.lang, "sms.title"), &mut hits);
         return hits;
     };
     let title = ellipsize(c.fonts, t.number, 20.0, 150.0);
@@ -166,6 +166,6 @@ fn thread(c: &mut Canvas, s: &Status, key: u64, scroll: usize) -> Hits {
         c.text(FontId::Sans, &m.time, tx, y + bh + 12.0, 9.0, palette::FAINT, align);
         shown += 1;
     }
-    pager(c, &mut hits, skip + shown < t.msgs.len(), skip > 0);
+    pager(c, s, &mut hits, skip + shown < t.msgs.len(), skip > 0);
     hits
 }

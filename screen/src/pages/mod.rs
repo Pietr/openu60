@@ -2,6 +2,7 @@ pub mod adblock;
 pub mod call;
 pub mod charge;
 pub mod cover;
+pub mod language;
 pub mod more;
 pub mod usb;
 pub mod network;
@@ -10,6 +11,7 @@ pub mod sms;
 pub mod wifi;
 
 use crate::gfx::{palette, Align, Canvas, FontId, Rgba};
+use crate::i18n::{tr, Lang};
 use crate::model::{BatteryLook, Status};
 
 /// Something a tap on the screen asks for.
@@ -57,6 +59,12 @@ pub enum Action {
     SmsScroll(i32),
     /// Mark these messages read on the router.
     SmsMarkRead(Vec<i64>),
+    /// Select a language in the first-run setup screen.
+    SelectLang(Lang),
+    /// Confirm and save the language in the first-run setup screen.
+    ConfirmLang(Lang),
+    /// Switch language immediately from Settings -> Language.
+    SetLang(Lang),
 }
 
 pub type Hits = Vec<(Action, [f32; 4])>;
@@ -69,6 +77,7 @@ pub enum Sub {
     Advanced,
     Time,
     Usb,
+    Language,
     /// A conversation on the 短信 page.
     Sms(u64),
 }
@@ -118,8 +127,16 @@ pub fn chevron(c: &mut Canvas, x: f32, y: f32) {
     }
 }
 
-/// Page titles in swipe order (the cover comes before them).
-pub const TITLES: [&str; 7] = ["网络", "短信", "上网方式", "充电", "广告拦截", "连接与配对", "设置"];
+/// Page count in swipe order (the cover comes before them).
+pub const PAGE_COUNT: usize = 7;
+
+pub fn net_type_label(s: &Status) -> &str {
+    if s.net_type == "NO_SERVICE" || s.net_type.is_empty() {
+        tr(s.lang, "common.no_service")
+    } else {
+        &s.net_type
+    }
+}
 
 pub fn header(c: &mut Canvas, title: &str) {
     c.text(FontId::Sans, title, 18.0, 66.0, 22.0, palette::WHITE, Align::Left);
@@ -146,9 +163,9 @@ pub fn status_bar(c: &mut Canvas, s: &Status, clock: bool) {
         c.text(FontId::Digits, &format!("{:02}:{:02}", s.hour, s.minute), 18.0, y + 2.0, 19.0, palette::TEXT, Align::Left);
     } else {
         signal_bars(c, 18.0, y - 11.0, s.bars);
-        let w = c.text(FontId::Sans, &format!("{} {}", s.carrier, s.net_type), 42.0, y, 13.0, palette::TEXT, Align::Left);
+        let w = c.text(FontId::Sans, &format!("{} {}", s.carrier, net_type_label(s)), 42.0, y, 13.0, palette::TEXT, Align::Left);
         if s.wifi_uplink {
-            let label = if s.uplink_mode == "client" { "Wi-Fi" } else { "中继" };
+            let label = if s.uplink_mode == "client" { "Wi-Fi" } else { tr(s.lang, "status.relay") };
             wifi_bars(c, 52.0 + w, y - 1.0, s.wifi_uplink_signal);
             c.text(FontId::Sans, label, 62.0 + w, y, 11.0, palette::MINT, Align::Left);
         }
@@ -162,7 +179,7 @@ pub fn status_bar(c: &mut Canvas, s: &Status, clock: bool) {
     if clock {
         signal_bars(c, x - 16.0, y - 11.0, s.bars);
         x -= 20.0;
-        x -= c.text(FontId::Digits, &s.net_type, x, y + 1.0, 14.0, palette::TEXT, Align::Right) + 4.0;
+        x -= c.text(FontId::Digits, net_type_label(s), x, y + 1.0, 14.0, palette::TEXT, Align::Right) + 4.0;
         if s.roaming && !s.wifi_uplink {
             x -= c.text(FontId::Sans, "R", x, y, 10.0, palette::AMBER, Align::Right) + 6.0;
         }
@@ -172,12 +189,12 @@ pub fn status_bar(c: &mut Canvas, s: &Status, clock: bool) {
     }
 }
 
-/// Wi-Fi fan plus "中继" / "Wi-Fi" right-aligned at `x` when the internet comes from Wi-Fi.
+/// Wi-Fi fan plus relay / Wi-Fi label right-aligned at `x` when the internet comes from Wi-Fi.
 fn uplink_icon(c: &mut Canvas, x: f32, y: f32, s: &Status) {
     if !s.wifi_uplink {
         return;
     }
-    let label = if s.uplink_mode == "client" { "Wi-Fi" } else { "中继" };
+    let label = if s.uplink_mode == "client" { "Wi-Fi" } else { tr(s.lang, "status.relay") };
     let w = c.text(FontId::Sans, label, x, y, 10.0, palette::MINT, Align::Right);
     wifi_bars(c, x - w - 9.0, y - 1.0, s.wifi_uplink_signal);
 }

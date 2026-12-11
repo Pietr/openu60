@@ -20,6 +20,7 @@ import {
 import { api } from '../lib/api'
 import { useAsync, usePolledData } from '../lib/hooks'
 import { fmtMsgTime, num0 } from '../lib/format'
+import { useI18n, tGlobal } from '../i18n'
 import {
   Badge,
   Button,
@@ -202,7 +203,7 @@ function parseMessages(list: any): SmsMessage[] {
 function groupConversations(messages: SmsMessage[]): Conversation[] {
   const map = new Map<string, SmsMessage[]>()
   for (const m of messages) {
-    const key = normalizeNumber(m.number) || m.number || '未知'
+    const key = normalizeNumber(m.number) || m.number || tGlobal('common.unknown')
     const arr = map.get(key)
     if (arr) arr.push(m)
     else map.set(key, [m])
@@ -228,14 +229,14 @@ function groupConversations(messages: SmsMessage[]): Conversation[] {
 /** 发出方向：已发/失败/草稿靠右 */
 const isOutgoing = (tag: number) => tag === 2 || tag === 3 || tag === 4
 
-const TAG_META: Record<number, { label: string; cls: string }> = {
-  3: { label: '发送失败', cls: 'text-red-300' },
-  4: { label: '草稿', cls: 'text-amber-300' },
-}
-
 /* ================= Tab 1：消息 ================= */
 
 function MessagesTab() {
+  const { t } = useI18n()
+  const tagMeta: Record<number, { label: string; cls: string }> = {
+    3: { label: t('sms.sendFailed'), cls: 'text-red-300' },
+    4: { label: t('sms.draft'), cls: 'text-amber-300' },
+  }
   const { data, loading, error, refresh } = usePolledData<{ list: any; cap: any }>(async () => {
     const list = await api.post('/api/sms/list', {
       page: 0,
@@ -273,8 +274,8 @@ function MessagesTab() {
   const sendSms = async () => {
     const to = composeTo.trim()
     const text = composeText.trim()
-    if (!to) return toast.error('请填写接收号码')
-    if (!text) return toast.error('请填写短信内容')
+    if (!to) return toast.error(t('sms.needRecipient'))
+    if (!text) return toast.error(t('sms.needContent'))
     setSending(true)
     try {
       await api.post('/api/sms/send', {
@@ -284,7 +285,7 @@ function MessagesTab() {
         id: '-1',
         encode_type: getEncodeType(text),
       })
-      toast.success('短信已提交发送')
+      toast.success(t('sms.sentOk'))
       setComposeOpen(false)
       refresh()
     } catch (e: any) {
@@ -298,7 +299,7 @@ function MessagesTab() {
     if (ids.length === 0) return
     try {
       await api.post('/api/sms/read', { id: ids.map(String).join(';') + ';', tag: 0 })
-      toast.success('已标记为已读')
+      toast.success(t('sms.markedRead'))
       refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -310,7 +311,7 @@ function MessagesTab() {
     setDeleting(true)
     try {
       await api.post('/api/sms/delete', { id: `${delTarget.id};` })
-      toast.success('已删除')
+      toast.success(t('sms.deleted'))
       setDelTarget(null)
       refresh()
     } catch (e: any) {
@@ -330,7 +331,7 @@ function MessagesTab() {
   const total = nvTotal + simTotal
   const unread = num0(cap?.sms_dev_unread_num)
 
-  if (loading && !data) return <Spinner text="加载短信…" />
+  if (loading && !data) return <Spinner text={t('common.loading')} />
   if (error && !data) return <ErrorBox error={error} onRetry={refresh} />
 
   const encodeType = getEncodeType(composeText)
@@ -339,22 +340,22 @@ function MessagesTab() {
     <div className="space-y-3">
       {/* 容量 */}
       <Card
-        title="短信存储"
+        title={t('sms.storage')}
         icon={<Inbox size={15} />}
         extra={
           <Button size="sm" icon={<Plus size={13} />} onClick={() => openCompose(selected?.number ?? '')}>
-            写短信
+            {t('sms.compose')}
           </Button>
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
           <span className="tabular">
-            已用 <span className="font-semibold text-slate-700 dark:text-slate-200">{used}</span> / {total}
+            {t('sms.used')} <span className="font-semibold text-slate-700 dark:text-slate-200">{used}</span> / {total}
           </span>
           <span className="tabular">
-            机身 {nvUsed}/{nvTotal} · SIM {simUsed}/{simTotal}
+            {t('sms.deviceMem', { used: nvUsed, total: nvTotal })} · {t('sms.simMem', { used: simUsed, total: simTotal })}
           </span>
-          {unread > 0 && <Badge tone="brand">未读 {unread}</Badge>}
+          {unread > 0 && <Badge tone="brand">{t('sms.unread', { n: unread })}</Badge>}
         </div>
         <Progress value={total > 0 ? (used / total) * 100 : 0} tone="auto" />
       </Card>
@@ -362,14 +363,14 @@ function MessagesTab() {
       {/* 会话 + 消息流 */}
       <div className="grid gap-3 lg:grid-cols-5">
         <Card
-          title="会话"
+          title={t('sms.threads')}
           icon={<MessageSquare size={15} />}
           extra={<Badge tone="slate">{conversations.length}</Badge>}
           pad={false}
           className="lg:col-span-2"
         >
           {conversations.length === 0 ? (
-            <EmptyState text="暂无短信" icon={<MessageSquare size={22} />} />
+            <EmptyState text={t('sms.noSms')} icon={<MessageSquare size={22} />} />
           ) : (
             <div className="max-h-[420px] divide-y divide-slate-100 overflow-y-auto dark:divide-white/5">
               {conversations.map((c) => (
@@ -397,7 +398,7 @@ function MessagesTab() {
         </Card>
 
         <Card
-          title={selected ? selected.number : '消息'}
+          title={selected ? selected.number : t('sms.threadMsgs')}
           icon={<MessageSquare size={15} />}
           extra={
             selected && selected.unread > 0 ? (
@@ -407,19 +408,19 @@ function MessagesTab() {
                 icon={<CheckCheck size={13} />}
                 onClick={() => markRead(selected.messages.filter((m) => m.tag === 1).map((m) => m.id))}
               >
-                全部已读
+                {t('sms.markAllRead')}
               </Button>
             ) : undefined
           }
           className="lg:col-span-3"
         >
           {!selected ? (
-            <EmptyState text="选择左侧会话查看消息" />
+            <EmptyState text={t('sms.selectThread')} />
           ) : (
             <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
               {selected.messages.map((m) => {
                 const out = isOutgoing(m.tag)
-                const meta = TAG_META[m.tag]
+                const meta = tagMeta[m.tag]
                 return (
                   <div key={m.id} className={`flex ${out ? 'justify-end' : 'justify-start'}`}>
                     <div
@@ -440,7 +441,7 @@ function MessagesTab() {
                         <span className="tabular">{fmtMsgTime(m.ts)}</span>
                         {m.tag === 1 && (
                           <button
-                            title="标记已读"
+                            title={t('sms.markRead')}
                             onClick={() => markRead([m.id])}
                             className="opacity-70 transition-opacity hover:opacity-100"
                           >
@@ -448,7 +449,7 @@ function MessagesTab() {
                           </button>
                         )}
                         <button
-                          title="删除"
+                          title={t('common.delete')}
                           onClick={() => setDelTarget(m)}
                           className="opacity-70 transition-opacity hover:opacity-100"
                         >
@@ -468,35 +469,35 @@ function MessagesTab() {
       <Modal
         open={composeOpen}
         onClose={() => setComposeOpen(false)}
-        title="写短信"
+        title={t('sms.compose')}
         footer={
           <>
             <Button variant="secondary" onClick={() => setComposeOpen(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button icon={<Send size={13} />} loading={sending} onClick={sendSms}>
-              发送
+              {t('common.send')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <Field label="接收号码">
+          <Field label={t('sms.recipient')}>
             <Input
               value={composeTo}
               onChange={(e) => setComposeTo(e.target.value)}
-              placeholder="如 10086"
+              placeholder={t('sms.recipientPh')}
             />
           </Field>
           <Field
-            label="内容"
-            hint={`${composeText.length} 字 · ${encodeType === 'UNICODE' ? 'Unicode 编码（70 字/条）' : 'GSM7 编码（160 字/条）'}`}
+            label={t('sms.content')}
+            hint={t('sms.encodeHint', { len: composeText.length, enc: encodeType === 'UNICODE' ? t('sms.encUnicode') : t('sms.encGsm7') })}
           >
             <textarea
               className={`${inputCls} min-h-28 resize-y`}
               value={composeText}
               onChange={(e) => setComposeText(e.target.value)}
-              placeholder="输入短信内容…"
+              placeholder={t('sms.contentPh')}
             />
           </Field>
         </div>
@@ -507,13 +508,13 @@ function MessagesTab() {
         open={delTarget != null}
         onClose={() => setDelTarget(null)}
         onConfirm={deleteOne}
-        title="删除短信"
+        title={t('sms.delTitle')}
         danger
         loading={deleting}
-        confirmText="删除"
+        confirmText={t('common.delete')}
         message={
           <>
-            确定删除来自 <span className="font-semibold">{delTarget?.number}</span> 的这条短信吗？
+            {t('sms.delConfirm', { num: delTarget?.number ?? '' })}
             <span className="mt-1 block break-all text-xs text-slate-400">{delTarget?.content}</span>
           </>
         }
@@ -524,15 +525,6 @@ function MessagesTab() {
 
 /* ================= Tab 2：转发配置 ================= */
 
-const DEST_LABELS: Record<string, string> = {
-  telegram: 'Telegram',
-  webhook: 'Webhook',
-  sms: '短信转发',
-  ntfy: 'Ntfy',
-  discord: 'Discord',
-  slack: 'Slack',
-}
-
 const DEST_TONES: Record<string, 'brand' | 'blue' | 'green' | 'purple' | 'yellow' | 'slate'> = {
   telegram: 'blue',
   webhook: 'purple',
@@ -542,27 +534,39 @@ const DEST_TONES: Record<string, 'brand' | 'blue' | 'green' | 'purple' | 'yellow
   slack: 'slate',
 }
 
-function describeFilter(f: SmsFilter): string {
+function destLabel(type: string, t: (k: string, v?: any) => string): string {
+  if (type === 'sms') return t('sms.destOptSms')
+  const map: Record<string, string> = {
+    telegram: 'Telegram',
+    webhook: 'Webhook',
+    ntfy: 'Ntfy',
+    discord: 'Discord',
+    slack: 'Slack',
+  }
+  return map[type] ?? type
+}
+
+function describeFilter(f: SmsFilter, t: (k: string, v?: any) => string): string {
   switch (f.type) {
     case 'all':
-      return '全部短信'
+      return t('sms.filterAll')
     case 'sender':
-      return `发件人匹配：${f.patterns.join('、') || '—'}`
+      return t('sms.filterSender', { list: f.patterns.join(', ') || '—' })
     case 'content':
-      return `内容关键词：${f.keywords.join('、') || '—'}`
+      return t('sms.filterKeyword', { list: f.keywords.join(', ') || '—' })
     case 'sender_and_content':
-      return `发件人：${f.patterns.join('、') || '—'}，且含关键词：${f.keywords.join('、') || '—'}`
+      return t('sms.filterBoth', { patterns: f.patterns.join(', ') || '—', keywords: f.keywords.join(', ') || '—' })
   }
 }
 
-function describeDest(d: ForwardDestination): string {
+function describeDest(d: ForwardDestination, t: (k: string, v?: any) => string): string {
   switch (d.type) {
     case 'telegram':
       return `Telegram · Chat ${d.chat_id}`
     case 'webhook':
       return `${d.method ?? 'POST'} ${d.url}`
     case 'sms':
-      return `转发至号码 ${d.forward_number}`
+      return t('sms.destSms', { num: d.forward_number })
     case 'ntfy':
       return `${d.url} / ${d.topic}`
     case 'discord':
@@ -716,6 +720,7 @@ function RuleModal({
   rule: ForwardRule | null
   onSaved: () => void
 }) {
+  const { t } = useI18n()
   const [form, setForm] = useState<RuleForm>(() => initRuleForm(rule))
   const [saving, setSaving] = useState(false)
 
@@ -726,15 +731,15 @@ function RuleModal({
   const set = <K extends keyof RuleForm>(k: K, v: RuleForm[K]) => setForm((p) => ({ ...p, [k]: v }))
 
   const submit = async () => {
-    if (!form.name.trim()) return toast.error('请填写规则名称')
+    if (!form.name.trim()) return toast.error(t('sms.needRuleName'))
     const destination = buildDestination(form)
-    if (!destination) return toast.error('请完善转发目标的必填字段')
+    if (!destination) return toast.error(t('sms.needDestFields'))
     const payload = { name: form.name.trim(), enabled: form.enabled, filter: buildFilter(form), destination }
     setSaving(true)
     try {
       if (rule) await api.put('/api/sms/forward/rules', { id: rule.id, ...payload })
       else await api.post('/api/sms/forward/rules', payload)
-      toast.success(rule ? '规则已更新' : '规则已创建')
+      toast.success(rule ? t('sms.ruleUpdated') : t('sms.ruleCreated'))
       onSaved()
     } catch (e: any) {
       toast.error(e.message)
@@ -750,54 +755,54 @@ function RuleModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={rule ? `编辑规则「${rule.name}」` : '新建转发规则'}
+      title={rule ? t('sms.editRuleTitle', { name: rule.name }) : t('sms.newRuleTitle')}
       wide
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button loading={saving} onClick={submit}>
-            保存
+            {t('common.save')}
           </Button>
         </>
       }
     >
       <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="规则名称">
-            <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="如：验证码转发" />
+          <Field label={t('sms.ruleName')}>
+            <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder={t('sms.ruleNamePh')} />
           </Field>
-          <Field label="启用规则" inline>
+          <Field label={t('sms.ruleEnable')} inline>
             <span />
             <Toggle checked={form.enabled} onChange={(v) => set('enabled', v)} />
           </Field>
         </div>
 
-        <Field label="过滤条件">
+        <Field label={t('sms.filterCond')}>
           <Select value={form.filterType} onChange={(e) => set('filterType', e.target.value as SmsFilter['type'])}>
-            <option value="all">全部短信</option>
-            <option value="sender">按发件人匹配</option>
-            <option value="content">按内容关键词</option>
-            <option value="sender_and_content">发件人 + 关键词</option>
+            <option value="all">{t('sms.filterOptAll')}</option>
+            <option value="sender">{t('sms.filterOptSender')}</option>
+            <option value="content">{t('sms.filterOptContent')}</option>
+            <option value="sender_and_content">{t('sms.filterOptBoth')}</option>
           </Select>
         </Field>
         {needPatterns && (
-          <Field label="发件人匹配（多个用逗号分隔）">
-            <Input value={form.patterns} onChange={(e) => set('patterns', e.target.value)} placeholder="如：10086, 1069" />
+          <Field label={t('sms.patternsLabel')}>
+            <Input value={form.patterns} onChange={(e) => set('patterns', e.target.value)} placeholder={t('sms.patternsPh')} />
           </Field>
         )}
         {needKeywords && (
-          <Field label="内容关键词（多个用逗号分隔）">
-            <Input value={form.keywords} onChange={(e) => set('keywords', e.target.value)} placeholder="如：验证码, 余额" />
+          <Field label={t('sms.keywordsLabel')}>
+            <Input value={form.keywords} onChange={(e) => set('keywords', e.target.value)} placeholder={t('sms.keywordsPh')} />
           </Field>
         )}
 
-        <Field label="转发目标">
+        <Field label={t('sms.destLabel')}>
           <Select value={form.destType} onChange={(e) => set('destType', e.target.value as ForwardDestination['type'])}>
             <option value="telegram">Telegram</option>
             <option value="webhook">Webhook</option>
-            <option value="sms">短信转发</option>
+            <option value="sms">{t('sms.destOptSms')}</option>
             <option value="ntfy">Ntfy</option>
             <option value="discord">Discord</option>
             <option value="slack">Slack</option>
@@ -810,9 +815,9 @@ function RuleModal({
               <Input value={form.botToken} onChange={(e) => set('botToken', e.target.value)} placeholder="123456:ABC-DEF…" />
             </Field>
             <Field label="Chat ID">
-              <Input value={form.chatId} onChange={(e) => set('chatId', e.target.value)} placeholder="如：123456789" />
+              <Input value={form.chatId} onChange={(e) => set('chatId', e.target.value)} placeholder="123456789" />
             </Field>
-            <Field label="静默通知（不弹提醒）" inline>
+            <Field label={t('sms.silentLabel')} inline>
               <span />
               <Toggle checked={form.silent} onChange={(v) => set('silent', v)} />
             </Field>
@@ -826,14 +831,14 @@ function RuleModal({
                   <Input value={form.url} onChange={(e) => set('url', e.target.value)} placeholder="https://example.com/hook" />
                 </Field>
               </div>
-              <Field label="Method">
+              <Field label={t('tools.schMethod')}>
                 <Select value={form.method} onChange={(e) => set('method', e.target.value)}>
                   <option value="POST">POST</option>
                   <option value="PUT">PUT</option>
                 </Select>
               </Field>
             </div>
-            <Field label="自定义请求头（每行一条，格式 Name: Value，可留空）">
+            <Field label={t('sms.headersLabel')}>
               <textarea
                 className={`${inputCls} min-h-20 resize-y font-mono text-xs`}
                 value={form.headers}
@@ -844,20 +849,20 @@ function RuleModal({
           </>
         )}
         {form.destType === 'sms' && (
-          <Field label="转发到号码">
-            <Input value={form.forwardNumber} onChange={(e) => set('forwardNumber', e.target.value)} placeholder="如：13800138000" />
+          <Field label={t('sms.forwardToNum')}>
+            <Input value={form.forwardNumber} onChange={(e) => set('forwardNumber', e.target.value)} placeholder="+48123456789" />
           </Field>
         )}
         {form.destType === 'ntfy' && (
           <>
-            <Field label="服务器 URL">
+            <Field label={t('sms.serverUrl')}>
               <Input value={form.url} onChange={(e) => set('url', e.target.value)} placeholder="https://ntfy.sh" />
             </Field>
             <Field label="Topic">
-              <Input value={form.topic} onChange={(e) => set('topic', e.target.value)} placeholder="如：u60-sms" />
+              <Input value={form.topic} onChange={(e) => set('topic', e.target.value)} placeholder="u60-sms" />
             </Field>
-            <Field label="访问 Token（可选）">
-              <Input value={form.token} onChange={(e) => set('token', e.target.value)} placeholder="tk_…（可留空）" />
+            <Field label={t('sms.tokenOpt')}>
+              <Input value={form.token} onChange={(e) => set('token', e.target.value)} placeholder="tk_…" />
             </Field>
           </>
         )}
@@ -872,6 +877,7 @@ function RuleModal({
 }
 
 function ForwardConfigTab() {
+  const { t } = useI18n()
   const { data, loading, error, refresh } = useAsync<{ config: ForwardConfig; last_forwarded_id: number }>(
     () => api.get('/api/sms/forward/config'),
     [],
@@ -907,7 +913,7 @@ function ForwardConfigTab() {
   const saveConfig = async () => {
     if (!draft) return
     const interval = parseInt(draft.interval, 10)
-    if (!Number.isFinite(interval) || interval < 10) return toast.error('轮询间隔需为 ≥ 10 的数字（秒）')
+    if (!Number.isFinite(interval) || interval < 10) return toast.error(t('sms.intervalErr'))
     setSavingCfg(true)
     try {
       await api.put('/api/sms/forward/config', {
@@ -916,7 +922,7 @@ function ForwardConfigTab() {
         mark_read_after_forward: draft.markRead,
         delete_after_forward: draft.deleteAfter,
       })
-      toast.success('配置已保存')
+      toast.success(t('sms.cfgSaved'))
       refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -942,7 +948,7 @@ function ForwardConfigTab() {
     setDeletingRule(true)
     try {
       await api.delete('/api/sms/forward/rules', { id: delRule.id })
-      toast.success('规则已删除')
+      toast.success(t('sms.ruleDeleted'))
       setDelRule(null)
       refresh()
     } catch (e: any) {
@@ -956,7 +962,7 @@ function ForwardConfigTab() {
     setTesting(rule.id)
     try {
       await api.post('/api/sms/forward/test', { destination: rule.destination })
-      toast.success('测试消息已发送')
+      toast.success(t('sms.testSent'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -964,7 +970,7 @@ function ForwardConfigTab() {
     }
   }
 
-  if (loading && !config) return <Spinner text="加载转发配置…" />
+  if (loading && !config) return <Spinner />
   if (error && !config) return <ErrorBox error={error} onRetry={refresh} />
 
   const rules = config?.rules ?? []
@@ -973,21 +979,21 @@ function ForwardConfigTab() {
     <div className="space-y-3">
       {/* 全局配置 */}
       <Card
-        title="全局配置"
+        title={t('sms.globalCfg')}
         icon={<Settings2 size={15} />}
         extra={
           <Button size="sm" loading={savingCfg} onClick={saveConfig}>
-            保存配置
+            {t('sms.saveCfg')}
           </Button>
         }
       >
         {draft && (
           <div className="divide-y divide-slate-100 dark:divide-white/5">
-            <Field label="启用短信转发" inline>
+            <Field label={t('sms.enableFwd')} inline>
               <span />
               <Toggle checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} />
             </Field>
-            <Field label="轮询间隔（秒，≥ 10）" inline>
+            <Field label={t('sms.pollInterval')} inline>
               <span />
               <Input
                 className="w-24 text-right"
@@ -995,11 +1001,11 @@ function ForwardConfigTab() {
                 onChange={(e) => setDraft({ ...draft, interval: e.target.value })}
               />
             </Field>
-            <Field label="转发后标记已读" inline>
+            <Field label={t('sms.markAfterFwd')} inline>
               <span />
               <Toggle checked={draft.markRead} onChange={(v) => setDraft({ ...draft, markRead: v })} />
             </Field>
-            <Field label="转发后删除短信" inline>
+            <Field label={t('sms.delAfterFwd')} inline>
               <span />
               <Toggle checked={draft.deleteAfter} onChange={(v) => setDraft({ ...draft, deleteAfter: v })} />
             </Field>
@@ -1007,15 +1013,15 @@ function ForwardConfigTab() {
         )}
         {config && draft && (
           <p className="mt-2 text-xs text-slate-400">
-            转发状态：{config.enabled ? <Badge tone="green">运行中</Badge> : <Badge tone="slate">已停用</Badge>}
-            <span className="tabular ml-2">已处理到 ID {data?.last_forwarded_id ?? 0}</span>
+            {t('sms.fwdStatus')} {config.enabled ? <Badge tone="green">{t('common.running')}</Badge> : <Badge tone="slate">{t('common.disabled')}</Badge>}
+            <span className="tabular ml-2">{t('sms.lastId', { id: data?.last_forwarded_id ?? 0 })}</span>
           </p>
         )}
       </Card>
 
       {/* 规则列表 */}
       <Card
-        title="转发规则"
+        title={t('sms.rulesTitle')}
         icon={<Forward size={15} />}
         extra={
           <Button
@@ -1026,12 +1032,12 @@ function ForwardConfigTab() {
               setRuleModalOpen(true)
             }}
           >
-            新建规则
+            {t('sms.newRule')}
           </Button>
         }
       >
         {rules.length === 0 ? (
-          <EmptyState text="暂无转发规则" icon={<Forward size={22} />} />
+          <EmptyState text={t('sms.noRules')} icon={<Forward size={22} />} />
         ) : (
           <div className="space-y-2">
             {rules.map((rule) => (
@@ -1045,7 +1051,7 @@ function ForwardConfigTab() {
                       {rule.name}
                     </span>
                     <Badge tone={DEST_TONES[rule.destination.type] ?? 'slate'}>
-                      {DEST_LABELS[rule.destination.type] ?? rule.destination.type}
+                      {destLabel(rule.destination.type, t)}
                     </Badge>
                   </div>
                   <Toggle
@@ -1057,11 +1063,11 @@ function ForwardConfigTab() {
                 <div className="mt-2 space-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <p className="flex items-center gap-1.5">
                     <ListFilter size={12} className="shrink-0" />
-                    {describeFilter(rule.filter)}
+                    {describeFilter(rule.filter, t)}
                   </p>
                   <p className="flex items-center gap-1.5 break-all">
                     <Forward size={12} className="shrink-0" />
-                    {describeDest(rule.destination)}
+                    {describeDest(rule.destination, t)}
                   </p>
                 </div>
                 <div className="mt-3 flex gap-2">
@@ -1072,7 +1078,7 @@ function ForwardConfigTab() {
                     loading={testing === rule.id}
                     onClick={() => testRule(rule)}
                   >
-                    测试
+                    {t('sms.testBtn')}
                   </Button>
                   <Button
                     size="sm"
@@ -1083,10 +1089,10 @@ function ForwardConfigTab() {
                       setRuleModalOpen(true)
                     }}
                   >
-                    编辑
+                    {t('common.edit')}
                   </Button>
                   <Button size="sm" variant="danger" icon={<Trash2 size={12} />} onClick={() => setDelRule(rule)}>
-                    删除
+                    {t('common.delete')}
                   </Button>
                 </div>
               </div>
@@ -1109,15 +1115,11 @@ function ForwardConfigTab() {
         open={delRule != null}
         onClose={() => setDelRule(null)}
         onConfirm={deleteRule}
-        title="删除转发规则"
+        title={t('sms.delRuleTitle')}
         danger
         loading={deletingRule}
-        confirmText="删除"
-        message={
-          <>
-            确定删除规则 <span className="font-semibold">「{delRule?.name}」</span> 吗？删除后匹配的短信将不再转发。
-          </>
-        }
+        confirmText={t('common.delete')}
+        message={t('sms.delRuleMsg', { name: delRule?.name ?? '' })}
       />
     </div>
   )
@@ -1126,6 +1128,7 @@ function ForwardConfigTab() {
 /* ================= Tab 3：转发日志 ================= */
 
 function ForwardLogTab() {
+  const { t } = useI18n()
   const { data, loading, error, refresh } = useAsync<ForwardLogEntry[]>(() => api.get('/api/sms/forward/log'), [])
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -1137,7 +1140,7 @@ function ForwardLogTab() {
     setRetrying(index)
     try {
       await api.post('/api/sms/forward/retry', { index })
-      toast.success('重发成功')
+      toast.success(t('sms.resentOk'))
       refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -1150,7 +1153,7 @@ function ForwardLogTab() {
     setClearing(true)
     try {
       await api.post('/api/sms/forward/log/clear')
-      toast.success('日志已清空')
+      toast.success(t('sms.logCleared'))
       setClearOpen(false)
       refresh()
     } catch (e: any) {
@@ -1163,16 +1166,16 @@ function ForwardLogTab() {
   return (
     <div className="space-y-3">
       <Card
-        title="转发日志"
+        title={t('sms.logTitle')}
         icon={<History size={15} />}
         extra={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} onClick={refresh}>
-              刷新
+              {t('common.refresh')}
             </Button>
             {entries.length > 0 && (
               <Button size="sm" variant="danger" icon={<Trash2 size={13} />} onClick={() => setClearOpen(true)}>
-                清空
+                {t('common.clear')}
               </Button>
             )}
           </div>
@@ -1180,11 +1183,11 @@ function ForwardLogTab() {
         pad={false}
       >
         {loading && !data ? (
-          <Spinner text="加载日志…" />
+          <Spinner />
         ) : error && !data ? (
           <ErrorBox error={error} onRetry={refresh} />
         ) : entries.length === 0 ? (
-          <EmptyState text="暂无转发记录" icon={<History size={22} />} />
+          <EmptyState text={t('sms.noLogs')} icon={<History size={22} />} />
         ) : (
           <div className="max-h-[560px] divide-y divide-slate-100 overflow-y-auto dark:divide-white/5">
             {entries.map((e, idx) => (
@@ -1197,13 +1200,13 @@ function ForwardLogTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                      {e.sender || '未知号码'}
+                      {e.sender || t('sms.unknownNumber')}
                     </span>
                     <Badge tone="brand">{e.rule_name}</Badge>
                     <Badge tone={DEST_TONES[e.destination_type] ?? 'slate'}>
-                      {DEST_LABELS[e.destination_type] ?? e.destination_type}
+                      {destLabel(e.destination_type, t)}
                     </Badge>
-                    {e.success ? <Badge tone="green">成功</Badge> : <Badge tone="red">失败</Badge>}
+                    {e.success ? <Badge tone="green">{t('sms.success')}</Badge> : <Badge tone="red">{t('sms.failed')}</Badge>}
                     <span className="tabular ml-auto text-xs text-slate-400">{fmtMsgTime(e.timestamp)}</span>
                   </div>
                   {e.content_preview && (
@@ -1219,7 +1222,7 @@ function ForwardLogTab() {
                       loading={retrying === idx}
                       onClick={() => retry(idx)}
                     >
-                      重试
+                      {t('common.retry')}
                     </Button>
                   )}
                 </div>
@@ -1233,11 +1236,11 @@ function ForwardLogTab() {
         open={clearOpen}
         onClose={() => setClearOpen(false)}
         onConfirm={clearLog}
-        title="清空转发日志"
+        title={t('sms.clearLogTitle')}
         danger
         loading={clearing}
-        confirmText="清空"
-        message={`确定清空全部 ${entries.length} 条转发日志吗？此操作不可恢复。`}
+        confirmText={t('common.clear')}
+        message={t('sms.clearLogMsg', { n: entries.length })}
       />
     </div>
   )
@@ -1246,18 +1249,19 @@ function ForwardLogTab() {
 /* ================= 页面 ================= */
 
 export default function Sms() {
+  const { t } = useI18n()
   const [tab, setTab] = useState('messages')
 
   return (
     <div className="space-y-4">
-      <PageHeader title="短信" desc="短信收发 · 自动转发 · 转发记录" />
+      <PageHeader title={t('sms.title')} desc={t('sms.desc')} />
       <Tabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { key: 'messages', label: '消息', icon: <MessageSquare size={14} /> },
-          { key: 'forward', label: '转发配置', icon: <Forward size={14} /> },
-          { key: 'log', label: '转发日志', icon: <History size={14} /> },
+          { key: 'messages', label: t('sms.tabMessages'), icon: <MessageSquare size={14} /> },
+          { key: 'forward', label: t('sms.tabForward'), icon: <Forward size={14} /> },
+          { key: 'log', label: t('sms.tabLog'), icon: <History size={14} /> },
         ]}
       />
       {tab === 'messages' && <MessagesTab />}

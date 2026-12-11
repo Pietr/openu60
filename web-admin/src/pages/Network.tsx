@@ -14,6 +14,7 @@ import {
 import { api, fetchAll } from '../lib/api'
 import { useAsync, usePoll } from '../lib/hooks'
 import { num } from '../lib/format'
+import { useI18n, tGlobal } from '../i18n'
 import {
   PageHeader,
   Tabs,
@@ -48,6 +49,7 @@ function truthy(v: unknown): boolean {
 /* ---------- 数据连接 ---------- */
 
 function DataConnection() {
+  const { t } = useI18n()
   const { data, error, loading, refresh } = useAsync(() =>
     fetchAll({
       wwan: () => api.get('/api/modem/data'),
@@ -74,7 +76,7 @@ function DataConnection() {
         enable: v ? 1 : 0,
         ...(v ? {} : { connect_status: 'disconnected' }),
       })
-      toast.success(v ? '移动数据已开启' : '移动数据已关闭')
+      toast.success(v ? t('net.dataOnToast') : t('net.dataOffToast'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -89,15 +91,15 @@ function DataConnection() {
     try {
       if (v) {
         await api.post('/api/modem/airplane', { operate_mode: 'LPM' })
-        toast.success('飞行模式已开启，蜂窝网络已断开')
+        toast.success(t('net.airOnToast'))
       } else {
         await api.post('/api/modem/airplane', { operate_mode: 'ONLINE' })
-        toast.info('正在恢复网络，信号重连需要数秒…')
+        toast.info(t('net.airOffToast'))
       }
       setTimeout(() => refresh(), 3000)
       await refresh()
     } catch (e: any) {
-      toast.error(v ? e.message : `${e.message}（如无法恢复，请重启设备）`)
+      toast.error(v ? e.message : `${e.message}${t('net.airOffErrSuffix')}`)
       await refresh()
     } finally {
       setBusy(null)
@@ -108,7 +110,7 @@ function DataConnection() {
     setBusy('online')
     try {
       await api.post('/api/modem/online')
-      toast.success('已发送重新上线指令，请稍候')
+      toast.success(t('net.reOnlineSent'))
       setTimeout(() => refresh(), 3000)
     } catch (e: any) {
       toast.error(e.message)
@@ -122,11 +124,11 @@ function DataConnection() {
 
   return (
     <div className="grid gap-3 lg:grid-cols-2">
-      <Card title="数据连接" icon={<SignalIcon size={15} />}>
-        <Field label="移动数据" inline>
+      <Card title={t('net.tabData')} icon={<SignalIcon size={15} />}>
+        <Field label={t('net.mobileData')} inline>
           <Toggle checked={dataEnabled} loading={busy === 'data'} onChange={setMobileData} />
         </Field>
-        <Field label="飞行模式" inline>
+        <Field label={t('net.airplaneMode')} inline>
           <Toggle
             checked={airplane}
             loading={busy === 'air'}
@@ -135,20 +137,20 @@ function DataConnection() {
         </Field>
         <dl className="mt-2 divide-y divide-slate-100 dark:divide-white/5">
           <KV
-            k="连接状态"
+            k={t('net.connStatus')}
             v={
               connected ? (
-                <Badge tone="green">已连接</Badge>
+                <Badge tone="green">{t('net.connected')}</Badge>
               ) : (
-                <Badge tone={dataEnabled ? 'yellow' : 'slate'}>{connectStatus || '未连接'}</Badge>
+                <Badge tone={dataEnabled ? 'yellow' : 'slate'}>{connectStatus || t('net.disconnected')}</Badge>
               )
             }
           />
-          <KV k="运行模式" v={operateMode || '--'} mono />
-          <KV k="连接模式" v={num(wwan?.connect_mode) === 0 ? '手动拨号' : '自动拨号'} />
+          <KV k={t('net.opMode')} v={operateMode || '--'} mono />
+          <KV k={t('net.dialMode')} v={num(wwan?.connect_mode) === 0 ? t('net.dialManual') : t('net.dialAuto')} />
           <KV
-            k="数据漫游"
-            v={truthy(wwan?.roam_enable) ? <Badge tone="blue">已开启</Badge> : '关闭'}
+            k={t('net.dataRoaming')}
+            v={truthy(wwan?.roam_enable) ? <Badge tone="blue">{t('common.enabled')}</Badge> : t('common.off')}
           />
         </dl>
         <div className="mt-3">
@@ -158,21 +160,21 @@ function DataConnection() {
             loading={busy === 'online'}
             onClick={goOnline}
           >
-            重新上线
+            {t('net.reconnect')}
           </Button>
         </div>
       </Card>
 
-      <Card title="说明" icon={<Plane size={15} />}>
+      <Card title={t('net.notes')} icon={<Plane size={15} />}>
         <ul className="list-inside list-disc space-y-2 text-sm text-slate-500 dark:text-slate-400">
-          <li>关闭移动数据会断开蜂窝网络连接，WiFi 与有线连接不受影响。</li>
+          <li>{t('net.note1')}</li>
           <li>
-            飞行模式会关闭蜂窝射频。
+            {t('net.note2')}
             <span className="text-amber-500">
-              本机固件存在缺陷：关闭飞行模式后若无法恢复网络，需重启设备。
+              {t('net.note2Warn')}
             </span>
           </li>
-          <li>“重新上线”用于在网络异常（如注册丢失）后强制调制解调器重新附着网络。</li>
+          <li>{t('net.note3')}</li>
         </ul>
       </Card>
 
@@ -183,10 +185,10 @@ function DataConnection() {
           setConfirmAir(false)
           setAirplane(true)
         }}
-        title="开启飞行模式"
+        title={t('net.airConfirmTitle')}
         danger
-        confirmText="开启飞行模式"
-        message="开启后蜂窝网络将立即断开，所有依赖移动数据的功能（上网、短信、电话）都会中断。注意：本机固件存在缺陷，关闭飞行模式后可能无法自动恢复，届时需要重启设备。确定开启吗？"
+        confirmText={t('net.airConfirmBtn')}
+        message={t('net.airConfirmMsg')}
       />
     </div>
   )
@@ -194,27 +196,31 @@ function DataConnection() {
 
 /* ---------- 网络模式 ---------- */
 
-const NET_SELECT_OPTIONS = [
-  { value: 'WL_AND_5G', label: '自动（4G / 5G）' },
-  { value: 'LTE_AND_5G', label: '5G NSA（LTE + NR）' },
-  { value: 'Only_5G', label: '仅 5G SA' },
-  { value: 'Only_LTE', label: '仅 4G LTE' },
-  { value: 'WCDMA_AND_LTE', label: '4G + 3G' },
-  { value: 'Only_WCDMA', label: '仅 3G' },
-]
+function netSelectOptions(t: (k: string, v?: any) => string) {
+  return [
+    { value: 'WL_AND_5G', label: t('net.modeOptAuto') },
+    { value: 'LTE_AND_5G', label: t('net.modeOptNsa') },
+    { value: 'Only_5G', label: t('net.modeOpt5g') },
+    { value: 'Only_LTE', label: t('net.modeOptLte') },
+    { value: 'WCDMA_AND_LTE', label: t('net.modeOpt4g3g') },
+    { value: 'Only_WCDMA', label: t('net.modeOpt3g') },
+  ]
+}
 
 function NetworkModeSection() {
+  const { t } = useI18n()
   const { data, error, loading, refresh } = useAsync(() => api.get('/api/network/signal'))
   const [sel, setSel] = useState('')
   const [busy, setBusy] = useState(false)
 
   const current = str(data?.net_select)
   const options = useMemo(() => {
-    if (current && !NET_SELECT_OPTIONS.some((o) => o.value === current)) {
-      return [...NET_SELECT_OPTIONS, { value: current, label: `当前值（${current}）` }]
+    const base = netSelectOptions(t)
+    if (current && !base.some((o) => o.value === current)) {
+      return [...base, { value: current, label: t('net.currentVal', { val: current }) }]
     }
-    return NET_SELECT_OPTIONS
-  }, [current])
+    return base
+  }, [current, t])
 
   useEffect(() => {
     if (current && !sel) setSel(current)
@@ -225,7 +231,7 @@ function NetworkModeSection() {
     setBusy(true)
     try {
       await api.put('/api/modem/network-mode', { net_select: sel })
-      toast.success('网络模式已切换，调制解调器将重新注册网络')
+      toast.success(t('net.modeSwitched'))
       setTimeout(() => refresh(), 4000)
     } catch (e: any) {
       toast.error(e.message)
@@ -238,9 +244,9 @@ function NetworkModeSection() {
   if (error && !data) return <ErrorBox error={error} onRetry={refresh} />
 
   return (
-    <Card title="网络模式" icon={<NetworkIcon size={15} />}>
+    <Card title={t('net.tabMode')} icon={<NetworkIcon size={15} />}>
       <div className="max-w-sm space-y-3">
-        <Field label="首选网络类型" hint="切换后调制解调器会重新搜网注册，期间网络会短暂中断">
+        <Field label={t('net.prefNetType')} hint={t('net.modeHint')}>
           <Select value={sel} onChange={(e) => setSel(e.target.value)}>
             {options.map((o) => (
               <option key={o.value} value={o.value}>
@@ -251,9 +257,9 @@ function NetworkModeSection() {
         </Field>
         <div className="flex items-center gap-2">
           <Button icon={<NetworkIcon size={13} />} loading={busy} disabled={!sel || sel === current} onClick={apply}>
-            应用
+            {t('common.apply')}
           </Button>
-          {current && <Badge tone="brand">当前：{options.find((o) => o.value === current)?.label ?? current}</Badge>}
+          {current && <Badge tone="brand">{t('net.currentBadge', { val: options.find((o) => o.value === current)?.label ?? current })}</Badge>}
         </div>
       </div>
     </Card>
@@ -270,6 +276,7 @@ interface Operator {
 }
 
 function OperatorSection() {
+  const { t } = useI18n()
   const [scanning, setScanning] = useState(false)
   const [operators, setOperators] = useState<Operator[] | null>(null)
   const [registering, setRegistering] = useState<string | null>(null)
@@ -283,7 +290,7 @@ function OperatorSection() {
     scanAttempts.current = 0
     try {
       await api.post('/api/modem/scan')
-      toast.info('开始扫描可用运营商，通常需要 30~60 秒…')
+      toast.info(t('net.opScanStart'))
     } catch (e: any) {
       toast.error(e.message)
       setScanning(false)
@@ -302,22 +309,22 @@ function OperatorSection() {
           const list = Array.isArray(r?.m_netselect_contents) ? r.m_netselect_contents : []
           setOperators(
             list.map((it: any) => ({
-              name: str(it?.name) || str(it?.operator_name) || str(it?.mcc_mnc) || '未知运营商',
+              name: str(it?.name) || str(it?.operator_name) || str(it?.mcc_mnc) || t('sig.unknownOp'),
               mccMnc: str(it?.mcc_mnc) || str(it?.plmn),
               rat: str(it?.rat) || '--',
               status: str(it?.status) || 'available',
             })),
           )
           setScanning(false)
-          toast.success(`扫描完成，发现 ${list.length} 个运营商`)
+          toast.success(t('net.opScanDone', { n: list.length }))
         } else if (scanAttempts.current >= 40) {
           setScanning(false)
-          toast.error('扫描超时，请重试')
+          toast.error(t('net.opScanTimeout'))
         }
       } catch {
         if (scanAttempts.current >= 40) {
           setScanning(false)
-          toast.error('扫描状态查询失败')
+          toast.error(t('net.opScanFail'))
         }
       }
     },
@@ -327,14 +334,14 @@ function OperatorSection() {
 
   const register = async (op: Operator) => {
     if (!op.mccMnc) {
-      toast.error('该运营商缺少 PLMN 信息，无法注册')
+      toast.error(t('net.opNoPlmn'))
       return
     }
     setRegistering(op.mccMnc)
     regAttempts.current = 0
     try {
       await api.post('/api/modem/register', { m_mcc_mnc: op.mccMnc, m_rat: op.rat })
-      toast.info(`正在注册到 ${op.name}…`)
+      toast.info(t('net.opRegistering', { name: op.name }))
     } catch (e: any) {
       toast.error(e.message)
       setRegistering(null)
@@ -349,13 +356,13 @@ function OperatorSection() {
         const r = await api.get('/api/modem/register/result')
         const v = str(r?.m_netselect_result).toLowerCase()
         if (v === 'success' || v === '1') {
-          toast.success('已成功注册到目标网络')
+          toast.success(t('net.opRegOk'))
           setRegistering(null)
         } else if (v === 'fail' || v === '0') {
-          toast.error('注册失败，请重试或恢复自动选网')
+          toast.error(t('net.opRegFail'))
           setRegistering(null)
         } else if (regAttempts.current >= 20) {
-          toast.error('注册超时')
+          toast.error(t('net.opRegTimeout'))
           setRegistering(null)
         }
       } catch {
@@ -370,7 +377,7 @@ function OperatorSection() {
     setAutoBusy(true)
     try {
       await api.put('/api/modem/network-mode', { net_select_mode: 'auto_select' })
-      toast.success('已恢复自动选网')
+      toast.success(t('net.opAutoRestored'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -380,29 +387,29 @@ function OperatorSection() {
 
   return (
     <Card
-      title="运营商选择"
+      title={t('net.tabOperator')}
       icon={<Globe size={15} />}
       extra={
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" loading={autoBusy} onClick={restoreAuto}>
-            恢复自动
+            {t('net.restoreAuto')}
           </Button>
           <Button size="sm" icon={<Search size={13} />} loading={scanning} onClick={scan}>
-            {operators ? '重新扫描' : '扫描运营商'}
+            {operators ? t('net.rescan') : t('net.scanOps')}
           </Button>
         </div>
       }
     >
       {scanning && (
         <div className="py-4">
-          <Spinner text="正在扫描附近运营商，请保持设备静止…" />
+          <Spinner text={t('net.scanningOps')} />
         </div>
       )}
       {!scanning && operators == null && (
-        <EmptyState icon={<Search size={22} />} text="点击“扫描运营商”搜索手动注册可用网络" />
+        <EmptyState icon={<Search size={22} />} text={t('net.scanOpsEmptyHint')} />
       )}
       {!scanning && operators != null && operators.length === 0 && (
-        <EmptyState text="未发现可用运营商" />
+        <EmptyState text={t('net.noOpsFound')} />
       )}
       {!scanning && operators != null && operators.length > 0 && (
         <div className="space-y-2">
@@ -420,8 +427,8 @@ function OperatorSection() {
                       {op.name}
                     </span>
                     <Badge tone="blue">{op.rat}</Badge>
-                    {isCurrent && <Badge tone="green">当前</Badge>}
-                    {isForbidden && <Badge tone="red">禁止</Badge>}
+                    {isCurrent && <Badge tone="green">{t('net.opCurrent')}</Badge>}
+                    {isForbidden && <Badge tone="red">{t('net.opForbidden')}</Badge>}
                   </div>
                   <div className="tabular mt-0.5 font-mono text-xs text-slate-400">
                     PLMN {op.mccMnc || '--'}
@@ -435,14 +442,14 @@ function OperatorSection() {
                     loading={registering === op.mccMnc}
                     onClick={() => register(op)}
                   >
-                    注册
+                    {t('net.register')}
                   </Button>
                 )}
               </div>
             )
           })}
           <p className="text-xs text-slate-400">
-            手动注册后如需恢复，点击右上角“恢复自动”。注册过程中网络会短暂断开。
+            {t('net.opFooterHint')}
           </p>
         </div>
       )}
@@ -495,10 +502,11 @@ function pdpLabel(t: number): string {
 }
 
 function authLabel(t: number): string {
-  return t === 1 ? 'PAP' : t === 2 ? 'CHAP' : '无认证'
+  return t === 1 ? 'PAP' : t === 2 ? 'CHAP' : tGlobal('net.apnNoAuth')
 }
 
 function ApnSection() {
+  const { t } = useI18n()
   const { data, error, loading, refresh } = useAsync(() =>
     fetchAll({
       mode: () => api.get('/api/router/apn/mode'),
@@ -524,7 +532,7 @@ function ApnSection() {
     setModeBusy(true)
     try {
       await api.put('/api/router/apn/mode', { apn_mode: m ? 1 : 0 })
-      toast.success(m ? '已切换到手动 APN 模式' : '已切换到自动 APN 模式')
+      toast.success(m ? t('net.apnModeManualToast') : t('net.apnModeAutoToast'))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -554,7 +562,7 @@ function ApnSection() {
 
   const save = async () => {
     if (!form.name.trim() || !form.apn.trim()) {
-      toast.error('名称和 APN 不能为空')
+      toast.error(t('net.apnNameRequired'))
       return
     }
     setSaving(true)
@@ -569,10 +577,10 @@ function ApnSection() {
       }
       if (editing) {
         await api.put('/api/router/apn/profiles', { profileId: editing.id, ...body })
-        toast.success('APN 已更新')
+        toast.success(t('net.apnUpdated'))
       } else {
         await api.post('/api/router/apn/profiles', body)
-        toast.success('APN 已添加')
+        toast.success(t('net.apnAdded'))
       }
       setModalOpen(false)
       await refresh()
@@ -587,7 +595,7 @@ function ApnSection() {
     setActBusy(p.id)
     try {
       await api.post('/api/router/apn/profiles/activate', { profileId: p.id })
-      toast.success(`已激活「${p.name || p.apn}」，数据连接将重新建立`)
+      toast.success(t('net.apnActivated', { name: p.name || p.apn }))
       await refresh()
     } catch (e: any) {
       toast.error(e.message)
@@ -601,7 +609,7 @@ function ApnSection() {
     setDelBusy(true)
     try {
       await api.post('/api/router/apn/profiles/delete', { profileId: delTarget.id })
-      toast.success('APN 已删除')
+      toast.success(t('net.apnDeleted'))
       setDelTarget(null)
       await refresh()
     } catch (e: any) {
@@ -616,37 +624,37 @@ function ApnSection() {
 
   return (
     <div className="space-y-3">
-      <Card title="APN 模式" icon={<ListPlus size={15} />}>
-        <Field label="手动配置 APN" inline>
+      <Card title={t('net.apnModeTitle')} icon={<ListPlus size={15} />}>
+        <Field label={t('net.apnManualToggle')} inline>
           <Toggle checked={manual} loading={modeBusy} onChange={setMode} />
         </Field>
         {!manual && (
           <dl className="mt-1 divide-y divide-slate-100 dark:divide-white/5">
-            <KV k="当前模式" v={<Badge tone="green">自动</Badge>} />
+            <KV k={t('net.apnCurMode')} v={<Badge tone="green">{t('common.auto')}</Badge>} />
             <KV
-              k="当前 APN"
-              v={activeAuto ? `${activeAuto.name || activeAuto.apn}（${activeAuto.apn}）` : '--'}
+              k={t('net.apnCurApn')}
+              v={activeAuto ? `${activeAuto.name || activeAuto.apn} (${activeAuto.apn})` : '--'}
             />
           </dl>
         )}
         {manual && (
           <p className="mt-1 text-xs text-slate-400">
-            手动模式下使用下方自定义 APN 列表；切换 APN 后数据连接会自动重建。
+            {t('net.apnManualHint')}
           </p>
         )}
       </Card>
 
       <Card
-        title="APN 列表"
+        title={t('net.apnListTitle')}
         icon={<ListPlus size={15} />}
         extra={
           <Button size="sm" icon={<Plus size={13} />} onClick={openAdd}>
-            新建 APN
+            {t('net.apnNew')}
           </Button>
         }
       >
         {profiles.length === 0 ? (
-          <EmptyState text="暂无自定义 APN，点击右上角新建" />
+          <EmptyState text={t('net.apnEmpty')} />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {profiles.map((p) => (
@@ -658,10 +666,10 @@ function ApnSection() {
                   <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                     {p.name || p.apn}
                   </span>
-                  {p.active ? <Badge tone="green">使用中</Badge> : <Badge>{p.id}</Badge>}
+                  {p.active ? <Badge tone="green">{t('net.apnInUse')}</Badge> : <Badge>{p.id}</Badge>}
                 </div>
                 <div className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
-                  APN：<span className="font-mono text-[13px]">{p.apn}</span>
+                  APN: <span className="font-mono text-[13px]">{p.apn}</span>
                 </div>
                 <div className="mt-2 flex gap-1.5">
                   <Badge tone="blue">{pdpLabel(p.pdpType)}</Badge>
@@ -670,11 +678,11 @@ function ApnSection() {
                 <div className="mt-3 flex gap-2">
                   {!p.active && (
                     <Button size="sm" loading={actBusy === p.id} onClick={() => activate(p)}>
-                      激活
+                      {t('net.apnActivate')}
                     </Button>
                   )}
                   <Button size="sm" variant="secondary" icon={<Pencil size={12} />} onClick={() => openEdit(p)}>
-                    编辑
+                    {t('common.edit')}
                   </Button>
                   {!p.active && (
                     <Button
@@ -683,7 +691,7 @@ function ApnSection() {
                       icon={<Trash2 size={12} />}
                       onClick={() => setDelTarget(p)}
                     >
-                      删除
+                      {t('common.delete')}
                     </Button>
                   )}
                 </div>
@@ -696,48 +704,48 @@ function ApnSection() {
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? `编辑 APN（${editing.id}）` : '新建 APN'}
+        title={editing ? t('net.apnEditTitle', { id: editing.id }) : t('net.apnNew')}
         footer={
           <>
             <Button variant="secondary" onClick={() => setModalOpen(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button loading={saving} onClick={save}>
-              保存
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           {!editing && autoProfiles.length > 0 && (
-            <Field label="从自动识别填充" hint="选择设备根据 SIM 卡自动识别的 APN">
+            <Field label={t('net.apnFillAuto')} hint={t('net.apnFillAutoHint')}>
               <Select value="" onChange={(e) => fillFromAuto(e.target.value)}>
-                <option value="">选择自动 APN…</option>
+                <option value="">{t('net.apnSelectAuto')}</option>
                 {autoProfiles.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name || p.apn}（{p.apn}）
+                    {p.name || p.apn} ({p.apn})
                   </option>
                 ))}
               </Select>
             </Field>
           )}
-          <Field label="名称">
+          <Field label={t('net.apnName')}>
             <Input
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="例如：CMCC"
+              placeholder={t('net.apnNamePh')}
             />
           </Field>
           <Field label="APN">
             <Input
               value={form.apn}
               onChange={(e) => setForm({ ...form, apn: e.target.value })}
-              placeholder="例如：cmnet"
+              placeholder={t('net.apnValuePh')}
               className="font-mono"
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="PDP 类型">
+            <Field label={t('net.apnPdpType')}>
               <Select
                 value={form.pdpType}
                 onChange={(e) => setForm({ ...form, pdpType: Number(e.target.value) })}
@@ -747,12 +755,12 @@ function ApnSection() {
                 <option value={3}>IPv4v6</option>
               </Select>
             </Field>
-            <Field label="认证方式">
+            <Field label={t('net.apnAuthType')}>
               <Select
                 value={form.authMode}
                 onChange={(e) => setForm({ ...form, authMode: Number(e.target.value) })}
               >
-                <option value={0}>无</option>
+                <option value={0}>{t('net.apnNoAuth')}</option>
                 <option value={1}>PAP</option>
                 <option value={2}>CHAP</option>
               </Select>
@@ -760,13 +768,13 @@ function ApnSection() {
           </div>
           {form.authMode !== 0 && (
             <div className="grid grid-cols-2 gap-3">
-              <Field label="用户名">
+              <Field label={t('net.username')}>
                 <Input
                   value={form.username}
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
                 />
               </Field>
-              <Field label="密码">
+              <Field label={t('net.password')}>
                 <Input
                   type="password"
                   value={form.password}
@@ -783,10 +791,10 @@ function ApnSection() {
         onClose={() => setDelTarget(null)}
         onConfirm={doDelete}
         loading={delBusy}
-        title="删除 APN"
+        title={t('net.apnDelTitle')}
         danger
-        confirmText="删除"
-        message={`确定删除 APN「${delTarget?.name || delTarget?.apn}」（${delTarget?.apn}）吗？此操作不可恢复。`}
+        confirmText={t('common.delete')}
+        message={t('net.apnDelMsg', { name: delTarget?.name || delTarget?.apn || '', apn: delTarget?.apn || '' })}
       />
     </div>
   )
@@ -795,18 +803,19 @@ function ApnSection() {
 /* ---------- 页面 ---------- */
 
 export default function Network() {
+  const { t } = useI18n()
   const [tab, setTab] = useState('data')
   return (
     <div className="space-y-4">
-      <PageHeader title="移动网络" desc="数据连接、网络模式、运营商与 APN 管理" />
+      <PageHeader title={t('net.title')} desc={t('net.desc')} />
       <Tabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { key: 'data', label: '数据连接', icon: <SignalIcon size={14} /> },
-          { key: 'mode', label: '网络模式', icon: <NetworkIcon size={14} /> },
-          { key: 'operator', label: '运营商选择', icon: <Globe size={14} /> },
-          { key: 'apn', label: 'APN 管理', icon: <ListPlus size={14} /> },
+          { key: 'data', label: t('net.tabData'), icon: <SignalIcon size={14} /> },
+          { key: 'mode', label: t('net.tabMode'), icon: <NetworkIcon size={14} /> },
+          { key: 'operator', label: t('net.tabOperator'), icon: <Globe size={14} /> },
+          { key: 'apn', label: t('net.tabApn'), icon: <ListPlus size={14} /> },
         ]}
       />
       {tab === 'data' && <DataConnection />}

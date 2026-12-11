@@ -14,6 +14,7 @@
 mod adb;
 mod backup;
 mod diag;
+mod i18n;
 mod ui;
 mod voice_test;
 mod web;
@@ -29,9 +30,31 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(crate) type Res = Result<(), String>;
 
+fn parse_args() -> (Option<String>, Vec<String>) {
+    let mut cli_lang = None;
+    let mut rest = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        if arg == "--lang" {
+            if let Some(v) = it.next() {
+                cli_lang = Some(v);
+            }
+        } else if let Some(v) = arg.strip_prefix("--lang=") {
+            cli_lang = Some(v.to_string());
+        } else {
+            rest.push(arg);
+        }
+    }
+    (cli_lang, rest)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    println!("OpenU60 路由器安装工具 v{VERSION}（配合 iPhone app「SIM 随行」使用）");
+    let (cli_lang, args) = parse_args();
+    let configured = i18n::init(cli_lang.as_deref());
+    if args.is_empty() && !configured {
+        i18n::prompt_first_run();
+    }
+    println!("{}", i18n::tr("lang.banner", &[("ver", VERSION)]));
     if args.is_empty() {
         menu();
         return;
@@ -46,10 +69,10 @@ fn main() {
         "usb-normal" => usb_normal(args.get(1).map(String::as_str)),
         "diag" => with_adb(|a| diag::collect(&a)),
         "-h" | "--help" | "help" => {
-            println!("用法：openu60-installer [enable-adb [路由器地址] | status | backup [目录] | backup-full [目录] | install [--new-password] | uninstall | usb-normal [路由器地址] | diag]");
+            println!("{}", i18n::t("cli.usage"));
             Ok(())
         }
-        other => Err(format!("不认识的命令：{other}（用 --help 看用法）")),
+        other => Err(i18n::tr("cli.unknownCmd", &[("cmd", other)])),
     };
     if let Err(e) = r {
         ui::fail(&e);
@@ -60,18 +83,19 @@ fn main() {
 fn menu() {
     loop {
         println!();
-        println!("用 USB 线把中兴 U60 Pro 连到这台电脑，然后按顺序做：");
-        println!("  1. 开启 USB 调试（需要路由器后台密码）");
-        println!("  2. 备份路由器配置（几秒钟，建议先做）");
-        println!("  3. 完整备份整块存储（约 7.6 GB，要半小时左右，可跳过）");
-        println!("  4. 安装 / 更新 OpenU60");
-        println!("  5. 查看状态");
-        println!("  6. 卸载 OpenU60");
-        println!("  7. 关闭调试模式（恢复 USB 共享网络，iPhone 用 USB 线上网要用）");
-        println!("  8. 国行机通话解锁（实验，测试用）");
-        println!("  9. 收集诊断信息（上不了网、打不了电话时用：存成文件发给作者）");
-        println!("  0. 退出");
-        let choice = ui::prompt("请输入数字后回车：");
+        println!("{}", i18n::t("menu.intro"));
+        println!("{}", i18n::t("menu.1"));
+        println!("{}", i18n::t("menu.2"));
+        println!("{}", i18n::t("menu.3"));
+        println!("{}", i18n::t("menu.4"));
+        println!("{}", i18n::t("menu.5"));
+        println!("{}", i18n::t("menu.6"));
+        println!("{}", i18n::t("menu.7"));
+        println!("{}", i18n::t("menu.8"));
+        println!("{}", i18n::t("menu.9"));
+        println!("{}", i18n::tr("menu.L", &[("lang", &i18n::t("lang.name"))]));
+        println!("{}", i18n::t("menu.0"));
+        let choice = ui::prompt(&i18n::t("menu.prompt"));
         let r = match choice.as_str() {
             "1" => enable_adb(None),
             "2" => with_adb(|a| backup::config(&a, None)),
@@ -82,16 +106,20 @@ fn menu() {
             "7" => usb_normal(None),
             "8" => with_adb(|a| voice_test::menu(&a)),
             "9" => with_adb(|a| diag::collect(&a)),
+            "l" | "L" => {
+                i18n::choose_in_menu();
+                continue;
+            }
             "0" | "q" | "" => return,
             _ => {
-                ui::warn("请输入 0–9 之间的数字");
+                ui::warn(&i18n::t("menu.badChoice"));
                 continue;
             }
         };
         if let Err(e) = r {
             ui::fail(&e);
         }
-        ui::prompt("\n按回车回到菜单……");
+        ui::prompt(&i18n::t("menu.pause"));
     }
 }
 
@@ -100,9 +128,9 @@ fn get_adb() -> Result<Adb, String> {
     if let Some(a) = adb::find() {
         return Ok(a);
     }
-    ui::warn("这台电脑上没有找到 adb（Google 的安卓调试工具），安装要用到它。");
-    if !ui::confirm("现在从 Google 官网下载吗？", true) {
-        return Err("没有 adb，无法继续。可以把 adb 放在本程序同一个文件夹里再试。".into());
+    ui::warn(&i18n::t("adb.missingWarn"));
+    if !ui::confirm(&i18n::t("adb.downloadConfirm"), true) {
+        return Err(i18n::t("adb.missingErr"));
     }
     adb::download()
 }
@@ -110,10 +138,10 @@ fn get_adb() -> Result<Adb, String> {
 fn with_adb<F: FnOnce(Adb) -> Res>(f: F) -> Res {
     let a = get_adb()?;
     if !a.connected() {
-        return Err("没有连上路由器的 ADB。请插好 USB 线，并先做第 1 步「开启 USB 调试」。".into());
+        return Err(i18n::t("adb.notConnected"));
     }
     if a.devices().len() > 1 {
-        return Err("这台电脑连着不止一个安卓设备，请只留下 U60 Pro 再试。".into());
+        return Err(i18n::t("adb.multiDevices"));
     }
     f(a)
 }
@@ -128,7 +156,7 @@ fn device_status(a: &Adb) -> Result<HashMap<String, String>, String> {
     push_helper(a)?;
     let o = a.helper("status");
     if !o.ok && o.stdout.is_empty() {
-        return Err(format!("读取路由器状态失败：{}", o.stderr.trim()));
+        return Err(i18n::tr("adb.statusReadFail", &[("err", o.stderr.trim())]));
     }
     Ok(o.stdout
         .lines()
@@ -140,40 +168,40 @@ fn device_status(a: &Adb) -> Result<HashMap<String, String>, String> {
 fn enable_adb(gateway: Option<&str>) -> Res {
     let a = get_adb()?;
     if a.connected() {
-        ui::ok("USB 调试已经开着，可以直接做下一步。");
+        ui::ok(&i18n::t("enableAdb.already"));
         return Ok(());
     }
-    println!("\n这一步用路由器自己的网页后台把 USB 口切到调试模式。");
-    println!("要求：电脑连着路由器的 Wi-Fi（或用 USB 线上网），并且 USB 线插着。");
+    println!("{}", i18n::t("enableAdb.intro1"));
+    println!("{}", i18n::t("enableAdb.intro2"));
     let gw = match gateway {
         Some(g) => g.to_string(),
-        None => ui::prompt_default("路由器地址", "192.168.0.1"),
+        None => ui::prompt_default(&i18n::t("enableAdb.gwPrompt"), "192.168.0.1"),
     };
-    let pw = ui::secret("路由器后台密码（输入时不显示，只用这一次，不会保存）：");
+    let pw = ui::secret(&i18n::t("enableAdb.pwPrompt"));
     if pw.is_empty() {
-        return Err("没有输入密码".into());
+        return Err(i18n::t("enableAdb.noPw"));
     }
     web::enable_debug_mode(&gw, &pw)?;
     drop(pw);
-    ui::ok("已切到调试模式，等电脑认出 ADB（最多 40 秒）……");
+    ui::ok(&i18n::t("enableAdb.waiting"));
     let _ = a.run(&["kill-server"]);
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(40) {
         if a.connected() {
-            ui::ok("ADB 已连上，可以做下一步了。");
+            ui::ok(&i18n::t("enableAdb.connected"));
             return Ok(());
         }
         std::thread::sleep(Duration::from_secs(2));
     }
     driver_help();
-    Err("电脑没认出 ADB".into())
+    Err(i18n::t("enableAdb.timeout"))
 }
 
 /// On Windows the router's ADB interface (USB\VID_19D2&PID_1404&MI_06) has no driver out of
 /// the box: its descriptors do not ask for WinUSB, so Windows leaves it as an unknown device.
 fn driver_help() {
     if !cfg!(windows) {
-        ui::warn("请换一根能传数据的 USB 线或换一个 USB 口，再运行一次第 1 步。");
+        ui::warn(&i18n::t("drv.replugMacLinux"));
         return;
     }
     let ps = "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_19D2&PID_1404*' } | \
@@ -185,28 +213,28 @@ fn driver_help() {
         .unwrap_or_default();
     let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
-        ui::warn("Windows 没有看到路由器的 USB 设备。请确认 USB 线能传数据（有些线只能充电），换个 USB 口再试。");
+        ui::warn(&i18n::t("drv.winNoUsb"));
         return;
     }
     let adb_iface = lines.iter().find(|l| l.contains("MI_06"));
     if adb_iface.is_some_and(|l| l.starts_with("OK|")) {
-        ui::warn("ADB 接口的驱动已经装好，但 adb 还没认出来。请拔插一次 USB 线，再运行第 1 步。");
+        ui::warn(&i18n::t("drv.winReplug"));
         return;
     }
     let name = adb_iface.and_then(|l| l.split('|').nth(2)).filter(|n| !n.trim().is_empty()).unwrap_or("ADB Interface");
-    ui::warn("Windows 还没有给路由器的 ADB 接口装驱动（只需要装一次）。");
+    ui::warn(&i18n::t("drv.winMissing"));
     // This 32-bit program sees "x86" in PROCESSOR_ARCHITECTURE; the real CPU is in ...W6432.
     let arm = ["PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE"]
         .iter()
         .any(|k| std::env::var(k).is_ok_and(|v| v.eq_ignore_ascii_case("ARM64")));
     if arm {
-        ui::warn("这台电脑是 ARM 芯片（比如骁龙笔记本）。Google 的 USB 驱动没有 ARM 版本，下面的步骤很可能装不上。");
-        ui::warn("装不上的话：换一台普通的 Intel/AMD 电脑，或者在路由器的 UFI-TOOLS 里用「SIM 随行」插件安装（不需要电脑）。");
+        ui::warn(&i18n::t("drv.winArm1"));
+        ui::warn(&i18n::t("drv.winArm2"));
     }
-    if !ui::confirm("现在从 Google 官网下载官方 USB 驱动吗？", true) {
+    if !ui::confirm(&i18n::t("drv.winDownload"), true) {
         return;
     }
-    let inf = match adb::fetch_zip("https://dl.google.com/android/repository/usb_driver_r13-windows.zip", " Google USB 驱动") {
+    let inf = match adb::fetch_zip("https://dl.google.com/android/repository/usb_driver_r13-windows.zip", &i18n::t("drv.winDriverWhat")) {
         Ok(dir) => dir.join("usb_driver").join("android_winusb.inf"),
         Err(e) => {
             ui::warn(&e);
@@ -214,26 +242,34 @@ fn driver_help() {
         }
     };
     let _ = std::process::Command::new("cmd").args(["/C", "start", "", "devmgmt.msc"]).spawn();
-    ui::info("已打开「设备管理器」，请照着做：");
-    ui::info(&format!("1. 在「其他设备」里找到带黄色感叹号的「{name}」，右键 → 更新驱动程序"));
-    ui::info("2. 选「浏览我的电脑以查找驱动程序」→「让我从计算机上的可用驱动程序列表中选取」");
-    ui::info("3. 选「显示所有设备」→ 下一步 →「从磁盘安装」→「浏览」，打开这个文件：");
+    ui::info(&i18n::t("drv.winStep0"));
+    ui::info(&i18n::tr("drv.winStep1", &[("name", name)]));
+    ui::info(&i18n::t("drv.winStep2"));
+    ui::info(&i18n::t("drv.winStep3"));
     ui::info(&format!("   {}", inf.display()));
-    ui::info("4. 选「Android ADB Interface」→ 下一步；弹出警告时点「是」");
-    ui::info("5. 装好后拔插一次 USB 线，回到这里再运行第 1 步");
+    ui::info(&i18n::t("drv.winStep4"));
+    ui::info(&i18n::t("drv.winStep5"));
 }
 
 fn status(a: &Adb) -> Res {
     let s = device_status(a)?;
     let g = |k: &str| s.get(k).map(String::as_str).unwrap_or("?");
     println!();
-    ui::info(&format!("型号：{}    固件：{}", g("model"), g("firmware")));
-    ui::info(&format!(
-        "OpenU60：{}，{}",
-        if g("agent") == "installed" { "已安装" } else { "未安装" },
-        if g("agent_running") == "yes" { "正在运行" } else { "没有运行" }
+    ui::info(&i18n::tr("status.modelFw", &[("model", g("model")), ("fw", g("firmware"))]));
+    ui::info(&i18n::tr(
+        "status.agent",
+        &[
+            ("installed", &i18n::t(if g("agent") == "installed" { "status.installed" } else { "status.absent" })),
+            ("running", &i18n::t(if g("agent_running") == "yes" { "status.running" } else { "status.stopped" })),
+        ],
     ));
-    ui::info(&format!("开机自启：{}    固件自动升级：{}", if g("boot_hook") == "yes" { "有" } else { "无" }, if g("fota") == "on" { "开（升级会冲掉 OpenU60）" } else { "已关闭" }));
+    ui::info(&i18n::tr(
+        "status.bootFota",
+        &[
+            ("boot", &i18n::t(if g("boot_hook") == "yes" { "status.yes" } else { "status.no" })),
+            ("fota", &i18n::t(if g("fota") == "on" { "status.fotaOn" } else { "status.fotaOff" })),
+        ],
+    ));
     Ok(())
 }
 
@@ -256,36 +292,36 @@ fn start_script(password: &str) -> String {
 
 fn install(a: &Adb, force_new: bool, interactive: bool) -> Res {
     const TOTAL: usize = 6;
-    ui::step(1, TOTAL, "检查路由器");
+    ui::step(1, TOTAL, &i18n::t("install.step1"));
     let s = device_status(a)?;
     let g = |k: &str| s.get(k).cloned().unwrap_or_default();
     if g("arch") != "aarch64" {
-        return Err(format!("不支持的处理器（{}），这个版本只适用于中兴 U60 Pro", g("arch")));
+        return Err(i18n::tr("install.badArch", &[("arch", &g("arch"))]));
     }
-    ui::info(&format!("硬件版本：{}", g("model")));
+    ui::info(&i18n::tr("install.hw", &[("model", &g("model"))]));
     if g("free_kb").parse::<u64>().unwrap_or(0) < 40_000 {
-        return Err("路由器 /data 空间不足（需要约 40 MB）".into());
+        return Err(i18n::t("install.noSpace"));
     }
     let existing = if g("password") == "set" { a.helper("password").stdout.trim().to_string() } else { String::new() };
     let keep = !existing.is_empty()
         && !force_new
-        && (!interactive || ui::confirm("路由器上已经有 SIM 随行密码，保留它吗？（保留的话，已配对的手机不用重新登录）", true));
+        && (!interactive || ui::confirm(&i18n::t("install.keepPwConfirm"), true));
     let password = if keep { existing } else { new_password() };
     if keep {
-        ui::info("保留现有的 SIM 随行密码");
+        ui::info(&i18n::t("install.keepPwInfo"));
     }
 
-    ui::step(2, TOTAL, "关闭固件自动升级和中兴云服务（固件升级会把 OpenU60 冲掉）");
+    ui::step(2, TOTAL, &i18n::t("install.step2"));
     a.helper("disable-cloud");
-    ui::ok("已关闭");
+    ui::ok(&i18n::t("install.step2Done"));
 
-    ui::step(3, TOTAL, "停止正在运行的旧版本");
+    ui::step(3, TOTAL, &i18n::t("install.step3"));
     a.helper("stop-agent");
 
-    ui::step(4, TOTAL, "复制程序和脚本到路由器");
+    ui::step(4, TOTAL, &i18n::t("install.step4"));
     let _ = a.shell("rm -rf /data/local/tmp/openu60-new; mkdir -p /data/local/tmp/openu60-new");
     for (name, data) in PAYLOAD {
-        ui::info(&format!("{name}（{} KB）", data.len() / 1024));
+        ui::info(&format!("{name} ({} KB)", data.len() / 1024));
         a.push_bytes(data, &format!("/data/local/tmp/openu60-new/{name}"))?;
     }
     if !keep {
@@ -293,19 +329,19 @@ fn install(a: &Adb, force_new: bool, interactive: bool) -> Res {
     }
     let o = a.helper("place-files");
     if !o.stdout.contains("ok") {
-        return Err(format!("安装文件失败：{}{}", o.stdout.trim(), o.stderr.trim()));
+        return Err(i18n::tr("install.placeFail", &[("out", o.stdout.trim()), ("err", o.stderr.trim())]));
     }
     if o.stdout.contains("screen=installed") {
-        ui::ok("已安装新的触摸屏界面（连按三下电源键切换）");
+        ui::ok(&i18n::t("install.screenOk"));
     }
 
-    ui::step(5, TOTAL, "设置开机自动启动");
+    ui::step(5, TOTAL, &i18n::t("install.step5"));
     if !a.helper("boot-hooks").stdout.contains("ok") {
-        return Err("写入开机启动失败".into());
+        return Err(i18n::t("install.bootFail"));
     }
-    ui::ok("已写入 /etc/rc.local");
+    ui::ok(&i18n::t("install.bootOk"));
 
-    ui::step(6, TOTAL, "启动并检查");
+    ui::step(6, TOTAL, &i18n::t("install.step6"));
     a.helper("start");
     let _ = a.run(&["forward", "tcp:19091", "tcp:9090"]);
     let start = Instant::now();
@@ -320,26 +356,26 @@ fn install(a: &Adb, force_new: bool, interactive: bool) -> Res {
     let _ = a.run(&["forward", "--remove", "tcp:19091"]);
     let Some(info) = info else {
         println!("{}", a.helper("log").stdout);
-        return Err("OpenU60 没有响应，上面是它最后的日志".into());
+        return Err(i18n::t("install.noResp"));
     };
     if let Some(id) = web::find_str(&info, "device_id") {
-        ui::info(&format!("设备 ID：{id}"));
+        ui::info(&i18n::tr("install.devId", &[("id", &id)]));
     }
-    ui::ok("OpenU60 已安装并在运行");
+    ui::ok(&i18n::t("install.done"));
     println!();
     if keep {
-        println!("下一步：打开 iPhone 上的「SIM 随行」，用原来的密码就能连上。");
+        println!("{}", i18n::t("install.keepNext"));
     } else {
         println!("============================================================");
-        println!("  SIM 随行密码：{password}");
+        println!("{}", i18n::tr("install.newPwLine", &[("pw", &password)]));
         println!("============================================================");
-        println!("请抄下来保存：它只显示这一次，只存在路由器上。");
-        println!("下一步：iPhone 打开「SIM 随行」，按引导连上路由器的 Wi-Fi，输入这个密码完成配对。");
+        println!("{}", i18n::t("install.newPwWarn1"));
+        println!("{}", i18n::t("install.newPwWarn2"));
     }
     if interactive {
         println!();
-        ui::info("路由器的 USB 口现在还在调试（工厂）模式：USB 共享网络用不了，iPhone 也没法用 USB 线上网。");
-        if ui::confirm("现在关闭调试模式吗？（以后要更新或卸载时，再做一次第 1 步就行）", true) {
+        ui::info(&i18n::t("install.usbWarn"));
+        if ui::confirm(&i18n::t("install.usbAsk"), true) {
             usb_normal_adb(a)?;
         }
     }
@@ -353,43 +389,43 @@ fn usb_normal(gateway: Option<&str>) -> Res {
     if let Some(a) = adb::find().filter(|a| a.connected() && a.devices().len() == 1) {
         return usb_normal_adb(&a);
     }
-    println!("\n电脑没连上路由器的 ADB，改用路由器网页后台切换 USB 模式。");
-    println!("要求：电脑连着路由器的 Wi-Fi。");
+    println!("{}", i18n::t("usb.fallback"));
+    println!("{}", i18n::t("usb.fallbackReq"));
     let gw = match gateway {
         Some(g) => g.to_string(),
-        None => ui::prompt_default("路由器地址", "192.168.0.1"),
+        None => ui::prompt_default(&i18n::t("enableAdb.gwPrompt"), "192.168.0.1"),
     };
-    let pw = ui::secret("路由器后台密码（输入时不显示，只用这一次，不会保存）：");
+    let pw = ui::secret(&i18n::t("enableAdb.pwPrompt"));
     if pw.is_empty() {
-        return Err("没有输入密码".into());
+        return Err(i18n::t("enableAdb.noPw"));
     }
     web::set_usb_mode(&gw, &pw, "user")?;
     drop(pw);
-    ui::ok("已切回正常模式，USB 共享网络可以用了。");
-    ui::warn("如果之前用旧版本装过 OpenU60，路由器重启后可能又会自动进调试模式。");
-    ui::warn("要彻底去掉：先做第 1 步开启调试，再做一次第 7 步（或者用这个新版本重新安装一次）。");
+    ui::ok(&i18n::t("usb.normalOk"));
+    ui::warn(&i18n::t("usb.oldWarn1"));
+    ui::warn(&i18n::t("usb.oldWarn2"));
     Ok(())
 }
 
 fn usb_normal_adb(a: &Adb) -> Res {
     push_helper(a)?;
     if !a.helper("usb-normal").stdout.contains("ok") {
-        return Err("切换 USB 模式失败".into());
+        return Err(i18n::t("usb.fail"));
     }
-    ui::ok("几秒后 USB 口会切回正常模式：USB 共享网络恢复，ADB 会断开（这是正常的）。");
-    ui::info("开机也不会再自动进调试模式。以后要更新或卸载 OpenU60，先做第 1 步。");
+    ui::ok(&i18n::t("usb.adbOk"));
+    ui::info(&i18n::t("usb.adbInfo"));
     Ok(())
 }
 
 fn uninstall(a: &Adb, interactive: bool) -> Res {
-    if interactive && !ui::confirm("确定要卸载 OpenU60 吗？路由器会恢复原厂界面和热点模式", false) {
+    if interactive && !ui::confirm(&i18n::t("uninstall.confirm"), false) {
         return Ok(());
     }
     push_helper(a)?;
-    ui::step(1, 1, "停止并删除 OpenU60");
+    ui::step(1, 1, &i18n::t("uninstall.step"));
     if !a.helper("uninstall").stdout.contains("ok") {
-        return Err("卸载没有完成".into());
+        return Err(i18n::t("uninstall.fail"));
     }
-    ui::ok("已卸载。/data/openu60 里的数据保留；固件自动升级仍是关闭的。");
+    ui::ok(&i18n::t("uninstall.ok"));
     Ok(())
 }

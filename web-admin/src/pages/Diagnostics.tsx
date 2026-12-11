@@ -13,6 +13,7 @@ import {
   PageHeader,
   toast,
 } from '../components/ui'
+import { useI18n } from '../i18n'
 
 type Status = {
   variant: string
@@ -37,6 +38,7 @@ function imsTone(registered: boolean | null): 'green' | 'red' | 'slate' {
 const FILTERS = ['[ims]', '[dns]', '[data-guard]', '[mms]', '[sms']
 
 export default function DiagnosticsPage() {
+  const { t } = useI18n()
   const { data, error, loading, refresh } = usePolledData<Status>(
     () => api.get<Status>('/api/diag/status'),
     5000,
@@ -51,22 +53,22 @@ export default function DiagnosticsPage() {
     try {
       const r = await api.post<LogResp>('/api/diag/log', { lines: 400, filter: f })
       setLog(r.lines)
-      if (r.lines.length === 0) toast('没有匹配的日志行', 'info')
+      if (r.lines.length === 0) toast(t('diag.noMatch'), 'info')
     } catch (e: any) {
-      toast(e.message ?? '读取日志失败', 'error')
+      toast(e.message ?? t('diag.readFail'), 'error')
     } finally {
       setLogLoading(false)
     }
-  }, [])
+  }, [t])
 
   return (
     <div>
       <PageHeader
-        title="诊断 / 调试"
-        desc="固件版本、通话（IMS）、上网（DNS）和短信发送格式的实时状态，以及 agent 日志。排障先看这里。"
+        title={t('diag.title')}
+        desc={t('diag.desc')}
         extra={
           <Button onClick={refresh} icon={<RefreshCw size={15} />}>
-            刷新
+            {t('common.refresh')}
           </Button>
         }
       />
@@ -76,26 +78,26 @@ export default function DiagnosticsPage() {
 
       {data && (
         <div className="grid gap-4 md:grid-cols-2">
-          <Card title="设备 / 版本" icon={<Activity size={16} />}>
+          <Card title={t('diag.verCard')} icon={<Activity size={16} />}>
             <KV
-              k="固件版本"
+              k={t('diag.variant')}
               v={
                 <span className="inline-flex items-center gap-2">
                   <Badge tone="brand">{data.variant_label}</Badge>
                 </span>
               }
             />
-            <KV k="固件串" v={data.firmware || '--'} mono />
-            <KV k="agent 版本" v={data.agent_version} mono />
+            <KV k={t('diag.fwString')} v={data.firmware || '--'} mono />
+            <KV k={t('diag.agentVer')} v={data.agent_version} mono />
           </Card>
 
-          <Card title="健康状态" icon={<Activity size={16} />}>
+          <Card title={t('diag.healthCard')} icon={<Activity size={16} />}>
             <KV
-              k="通话 · IMS 注册"
+              k={t('diag.ims')}
               v={<Badge tone={imsTone(data.ims.registered)}>{data.ims.label}</Badge>}
             />
             <KV
-              k="上网 · DNS"
+              k={t('diag.dns')}
               v={
                 <Badge tone={data.dns.fallback_active ? 'yellow' : 'slate'}>
                   {data.dns.label}
@@ -104,7 +106,7 @@ export default function DiagnosticsPage() {
             />
             {data.data_guard && (
               <KV
-                k="上网 · 蜂窝流量拦截"
+                k={t('diag.dataGuard')}
                 v={
                   <Badge tone={data.data_guard.blocking ? 'red' : 'slate'}>
                     {data.data_guard.label}
@@ -113,7 +115,7 @@ export default function DiagnosticsPage() {
               />
             )}
             <KV
-              k="短信发送格式"
+              k={t('diag.smsEnc')}
               v={
                 <Badge tone={data.sms.encryption === 'field' ? 'blue' : 'green'}>
                   {data.sms.label}
@@ -124,16 +126,16 @@ export default function DiagnosticsPage() {
         </div>
       )}
 
-      <Card title="agent 日志" icon={<FileText size={16} />} className="mt-4">
+      <Card title={t('diag.logCard')} icon={<FileText size={16} />} className="mt-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤关键字，如 [ims]"
+            placeholder={t('diag.filterPh')}
             className="max-w-[200px]"
           />
           <Button onClick={() => loadLog(filter)} icon={<RefreshCw size={15} />}>
-            读取
+            {t('diag.loadLog')}
           </Button>
           {FILTERS.map((f) => (
             <Button
@@ -148,14 +150,14 @@ export default function DiagnosticsPage() {
             </Button>
           ))}
           <Button variant="ghost" onClick={() => { setFilter(''); loadLog('') }}>
-            全部
+            {t('common.all')}
           </Button>
         </div>
         {logLoading ? (
-          <Spinner text="读取日志…" />
+          <Spinner text={t('diag.loadingLog')} />
         ) : log.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            点「读取」或某个过滤按钮查看日志尾部。
+            {t('diag.emptyLog')}
           </p>
         ) : (
           <pre className="max-h-[420px] overflow-auto rounded-lg bg-slate-900 p-3 text-[12px] leading-relaxed text-slate-200">

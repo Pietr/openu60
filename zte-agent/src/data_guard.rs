@@ -234,11 +234,12 @@ pub fn status() -> Value {
     };
     let armed = ARMED.lock().map(|a| *a).unwrap_or(None);
     let blocking = BLOCKED.lock().ok().and_then(|b| b.clone()).flatten();
+    let lang = crate::i18n::current();
     let label = match (&blocking, armed, &enable) {
-        (Some(d), _, _) => format!("正在拦截蜂窝流量（{d}）：移动数据已在 SIM 随行里关闭"),
-        (None, Some(true), _) => "已在 SIM 随行里关闭移动数据；现在没有可拦截的连接".to_string(),
-        (None, _, e) if *e == json!(0) => "没有拦截（固件读到数据开关为关，但不是在 SIM 随行里关的）".to_string(),
-        _ => "没有拦截".to_string(),
+        (Some(d), _, _) => crate::i18n::tr_args(lang, "diag.data_guard.blocking", &[("iface", d)]),
+        (None, Some(true), _) => crate::i18n::tr(lang, "diag.data_guard.armed_idle").to_string(),
+        (None, _, e) if *e == json!(0) => crate::i18n::tr(lang, "diag.data_guard.unarmed_off").to_string(),
+        _ => crate::i18n::tr(lang, "diag.data_guard.inactive").to_string(),
     };
     json!({"enable": enable, "armed": armed, "blocking": blocking, "label": label})
 }

@@ -18,6 +18,7 @@ const LOG_TAIL_BYTES: u64 = 256 * 1024;
 
 /// GET /api/diag/status — one health snapshot for the panels.
 pub fn status(_state: &AppState) -> (u16, Value) {
+    let lang = crate::i18n::current();
     let mut data = crate::variant::snapshot();
     data["agent_version"] = json!(crate::update::version());
 
@@ -26,14 +27,14 @@ pub fn status(_state: &AppState) -> (u16, Value) {
     let enc = crate::sms_crypto::field_encryption_available();
     data["sms"] = json!({
         "encryption": if enc { "field" } else { "plain" },
-        "label": if enc { "字段加密（国际版）" } else { "明文原厂格式" },
+        "label": crate::i18n::tr(lang, if enc { "diag.sms.field" } else { "diag.sms.plain" }),
     });
 
     // Voice: incoming/outgoing calls only work once IMS is registered.
     data["ims"] = match crate::ims_guard::ims_registered() {
-        Some(true) => json!({"registered": true, "label": "已注册"}),
-        Some(false) => json!({"registered": false, "label": "未注册"}),
-        None => json!({"registered": Value::Null, "label": "读取失败"}),
+        Some(true) => json!({"registered": true, "label": crate::i18n::tr(lang, "diag.ims.registered")}),
+        Some(false) => json!({"registered": false, "label": crate::i18n::tr(lang, "diag.ims.unregistered")}),
+        None => json!({"registered": Value::Null, "label": crate::i18n::tr(lang, "diag.ims.unknown")}),
     };
 
     // Data: when the carrier resolver stops answering, dns_guard appends a public
@@ -43,7 +44,7 @@ pub fn status(_state: &AppState) -> (u16, Value) {
         .unwrap_or(false);
     data["dns"] = json!({
         "fallback_active": dns_fallback,
-        "label": if dns_fallback { "已加公共备用 DNS" } else { "运营商 DNS" },
+        "label": crate::i18n::tr(lang, if dns_fallback { "diag.dns.fallback" } else { "diag.dns.carrier" }),
     });
 
     // Mobile data: what the firmware reads for the switch and whether our guard blocks.

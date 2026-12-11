@@ -6,6 +6,7 @@ import { rsrpLevel, fmtTime } from '../lib/format'
 import { parseSignal, rsrpToBars, type ParsedSignal, type Carrier } from '../lib/signal'
 import { Card, Badge, KV, PageHeader, Spinner, ErrorBox, EmptyState } from '../components/ui'
 import { LineChart, SignalBars } from '../components/LineChart'
+import { useI18n } from '../i18n'
 
 /** 历史曲线数据点 */
 interface SigPoint {
@@ -64,14 +65,15 @@ function Metric({
 
 /** SCC 辅载波块 */
 function CarrierBlock({ c }: { c: Carrier }) {
+  const { t } = useI18n()
   return (
     <div className="rounded-xl border border-slate-100 p-3 dark:border-white/5">
       <div className="tabular mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
         <span className="font-semibold text-slate-700 dark:text-slate-200">{c.label}</span>
         <span>B{c.band || '--'}</span>
         <span>PCI {c.pci || '--'}</span>
-        <span>信道 {c.earfcn || '--'}</span>
-        <span>带宽 {c.bandwidth || '--'}</span>
+        <span>{t('sig.channel')} {c.earfcn || '--'}</span>
+        <span>{t('sig.bandwidth')} {c.bandwidth || '--'}</span>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric label="RSRP" value={c.rsrp} unit="dBm" color={rsrpLevel(c.rsrp).color} />
@@ -84,6 +86,7 @@ function CarrierBlock({ c }: { c: Carrier }) {
 }
 
 export default function SignalPage() {
+  const { t } = useI18n()
   const [sig, setSig] = useState<ParsedSignal | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
@@ -105,7 +108,7 @@ export default function SignalPage() {
         wcdma: p.wcdma.rscp,
       })
     } catch (e: any) {
-      if (!sig) setError(e?.message || '加载失败')
+      if (!sig) setError(e?.message || t('api.loadFailed'))
     }
   }, 2000)
 
@@ -124,11 +127,11 @@ export default function SignalPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="信号监测"
-        desc="蜂窝网络实时信号详情 · 每 2 秒刷新"
+        title={t('sig.title')}
+        desc={t('sig.desc')}
         extra={
           updatedAt && (
-            <span className="tabular text-xs text-slate-400">更新于 {fmtTime(updatedAt)}</span>
+            <span className="tabular text-xs text-slate-400">{t('sig.updatedAt', { time: fmtTime(updatedAt) })}</span>
           )
         }
       />
@@ -141,18 +144,18 @@ export default function SignalPage() {
               <SignalBars level={rsrpToBars(sig.bestRsrp)} />
               <div>
                 <div className="text-lg font-bold text-slate-800 dark:text-white">
-                  {sig.op.provider || '未知运营商'}
+                  {sig.op.provider || t('sig.unknownOp')}
                 </div>
                 <div className="mt-1 flex items-center gap-1.5">
                   <Badge tone={sig.displayType.includes('5G') ? 'brand' : 'blue'}>
                     {sig.displayType}
                   </Badge>
-                  {sig.op.roaming && <Badge tone="yellow">漫游</Badge>}
+                  {sig.op.roaming && <Badge tone="yellow">{t('dash.roaming')}</Badge>}
                 </div>
               </div>
             </div>
             <div className="text-right">
-              <div className="text-xs text-slate-400">最佳 RSRP</div>
+              <div className="text-xs text-slate-400">{t('sig.bestRsrp')}</div>
               <div className={`tabular text-xl font-bold ${level.color}`}>
                 {sig.bestRsrp != null ? `${sig.bestRsrp.toFixed(0)} dBm` : '--'}
               </div>
@@ -162,18 +165,18 @@ export default function SignalPage() {
         ) : error ? (
           <ErrorBox error={error} />
         ) : (
-          <Spinner text="等待信号数据…" />
+          <Spinner text={t('dash.waitSignal')} />
         )}
       </Card>
 
       {/* 历史曲线 */}
       <Card
-        title="信号历史曲线"
+        title={t('sig.history')}
         icon={<Activity size={15} />}
-        extra={<span className="text-xs text-slate-400">最近 3 分钟</span>}
+        extra={<span className="text-xs text-slate-400">{t('sig.last3Min')}</span>}
       >
         {series.length < 2 ? (
-          <EmptyState text="正在采集数据…" icon={<Activity size={20} />} />
+          <EmptyState text={t('sig.collecting')} icon={<Activity size={20} />} />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
             <LineChart
@@ -217,7 +220,7 @@ export default function SignalPage() {
                       {rsrpLevel(sig.nr.rsrp).label}
                     </span>
                   ) : (
-                    <Badge>未连接</Badge>
+                    <Badge>{t('sig.notConnected')}</Badge>
                   )}
                 </div>
               }
@@ -229,17 +232,17 @@ export default function SignalPage() {
                 <Metric label="RSSI" value={sig.nr.rssi} unit="dBm" />
               </div>
               <dl className="mt-3 divide-y divide-slate-100 dark:divide-white/5">
-                <KV k="频段" v={sig.nr.band ? `n${sig.nr.band}` : '--'} />
+                <KV k={t('sig.band')} v={sig.nr.band ? `n${sig.nr.band}` : '--'} />
                 <KV k="PCI" v={sig.nr.pci || '--'} mono />
-                <KV k="小区 ID" v={sig.nr.cellID || '--'} mono />
-                <KV k="信道 (NRARFCN)" v={sig.nr.channel || '--'} mono />
-                <KV k="带宽" v={sig.nr.bandwidth || '--'} />
+                <KV k={t('sig.cellId')} v={sig.nr.cellID || '--'} mono />
+                <KV k={`${t('sig.channel')} (NRARFCN)`} v={sig.nr.channel || '--'} mono />
+                <KV k={t('sig.bandwidth')} v={sig.nr.bandwidth || '--'} />
                 <KV
-                  k="载波聚合"
+                  k={t('sig.ca')}
                   v={
                     sig.nr.scc.length > 0
-                      ? `已激活（${1 + sig.nr.scc.length} CC）`
-                      : '未激活'
+                      ? t('sig.caActive', { n: 1 + sig.nr.scc.length })
+                      : t('sig.caInactive')
                   }
                 />
               </dl>
@@ -259,14 +262,14 @@ export default function SignalPage() {
               icon={<Radio size={15} />}
               extra={
                 <div className="flex items-center gap-1.5">
-                  {showNR && <Badge tone="yellow">NSA 锚点</Badge>}
+                  {showNR && <Badge tone="yellow">{t('sig.nsaAnchor')}</Badge>}
                   {lteCaActive && <Badge tone="brand">{1 + sig.lte.scc.length} CC</Badge>}
                   {lteConnected ? (
                     <span className={`text-xs font-semibold ${rsrpLevel(sig.lte.rsrp).color}`}>
                       {rsrpLevel(sig.lte.rsrp).label}
                     </span>
                   ) : (
-                    <Badge>未连接</Badge>
+                    <Badge>{t('sig.notConnected')}</Badge>
                   )}
                 </div>
               }
@@ -278,19 +281,19 @@ export default function SignalPage() {
                 <Metric label="RSSI" value={sig.lte.rssi} unit="dBm" />
               </div>
               <dl className="mt-3 divide-y divide-slate-100 dark:divide-white/5">
-                <KV k="频段" v={sig.lte.band ? `B${sig.lte.band}` : '--'} />
+                <KV k={t('sig.band')} v={sig.lte.band ? `B${sig.lte.band}` : '--'} />
                 <KV k="PCI" v={sig.lte.pci || '--'} mono />
-                <KV k="小区 ID" v={sig.lte.cellID || '--'} mono />
-                <KV k="信道 (EARFCN)" v={sig.lte.earfcn || '--'} mono />
-                <KV k="带宽" v={sig.lte.bandwidth || '--'} />
+                <KV k={t('sig.cellId')} v={sig.lte.cellID || '--'} mono />
+                <KV k={`${t('sig.channel')} (EARFCN)`} v={sig.lte.earfcn || '--'} mono />
+                <KV k={t('sig.bandwidth')} v={sig.lte.bandwidth || '--'} />
                 <KV
-                  k="载波聚合"
+                  k={t('sig.ca')}
                   v={
                     lteCaActive
-                      ? `已激活（${1 + sig.lte.scc.length} CC）`
+                      ? t('sig.caActive', { n: 1 + sig.lte.scc.length })
                       : sig.lte.scc.length > 0
                         ? `${1 + sig.lte.scc.length} CC`
-                        : '未激活'
+                        : t('sig.caInactive')
                   }
                 />
               </dl>
@@ -319,7 +322,7 @@ export default function SignalPage() {
       {/* 完全无信号 */}
       {sig && !showNR && !showLTE && !show3G && (
         <Card>
-          <EmptyState text="暂无蜂窝信号数据" icon={<Antenna size={20} />} />
+          <EmptyState text={t('sig.empty')} icon={<Antenna size={20} />} />
         </Card>
       )}
     </div>

@@ -32,8 +32,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// Where every release is published.
+/// Where upstream releases are published (used only for `public` / `relay` channels).
 const GITHUB_BASE: &str = "https://github.com/Yakultt-t/openu60/releases/download/router-update";
+/// Fork repository for OpenU60 International (`intl` channel).
+pub const FORK_REPO: &str = match option_env!("OPENU60_FORK_REPO") {
+    Some(r) => r,
+    None => "Pietr/openu60",
+};
+/// Optional Ed25519 public key (hex) for fork manifests (`OPENU60_FORK_PUBLIC_KEY`).
+const FORK_PUBLIC_KEY_HEX: Option<&str> = option_env!("OPENU60_FORK_PUBLIC_KEY");
 /// A test build is pointed at one server (plain http allowed) and uses nothing else.
 const TEST_URL: Option<&str> = option_env!("OPENU60_UPDATE_URL");
 
@@ -106,10 +113,51 @@ pub struct Manifest {
     pub build: u32,
     pub version: String,
     #[serde(default)]
+    pub upstream_version: String,
+    #[serde(default)]
+    pub upstream_sha: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
     pub date: String,
     #[serde(default)]
     pub notes: Value,
     pub channels: std::collections::HashMap<String, Vec<FileEntry>>,
+}
+
+/// Parses `intl-v0.2.22-r1`, `pl-v0.2.22-r2`, `0.2.22-r1`, or `0.2.22` into
+/// `(major, minor, patch, rev)` for numeric comparison (never lexicographic string compare).
+pub fn parse_intl_version(raw: &str) -> Option<(u64, u64, u64, u64)> {
+    let s = raw
+        .trim()
+        .strip_prefix("intl-v")
+        .or_else(|| raw.trim().strip_prefix("pl-v"))
+        .or_else(|| raw.trim().strip_prefix('v'))
+        .unwrap_or(raw.trim());
+    let (base, rev) = match s.split_once("-r") {
+        Some((b, r)) => (b, r.parse::<u64>().ok()?),
+        None => (s, 0),
+    };
+    let mut parts = base.split('.');
+    let maj: u64 = parts.next()?.parse().ok()?;
+    let min: u64 = parts.next()?.parse().ok()?;
+    let pat: u64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((maj, min, pat, rev))
+}
+
+fn is_newer_fork_version(candidate: &str, current: &str, candidate_build: u32, current_build: u32) -> bool {
+    match (parse_intl_version(candidate), parse_intl_version(current)) {
+        (Some(c), Some(cur)) => {
+            if c != cur {
+                return c > cur;
+            }
+            candidate_build > 0 && current_build > 0 && candidate_build > current_build
+        }
+        _ => candidate_build > current_build,
+    }
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -134,7 +182,7 @@ fn now() -> u64 {
 }
 
 pub fn supported() -> bool {
-    CHANNEL == "public" || CHANNEL == "relay"
+    CHANNEL == "intl" || CHANNEL == "public" || CHANNEL == "relay"
 }
 
 fn http(connect: Duration, whole: Duration) -> ureq::Agent {
@@ -213,8 +261,121 @@ fn newest(results: &[SourceResult]) -> Result<(Manifest, Vec<String>), String> {
     Ok((best.clone(), from))
 }
 
+fn fetch_small_ua(url: &str) -> Result<Vec<u8>, String> {
+    let agent = http(Duration::from_secs(10), Duration::from_secs(20));
+    let mut r = agent
+        .get(url)
+        .header("User-Agent", "OpenU60-Agent")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("{url}: {e}"))?;
+    let mut buf = Vec::new();
+    r.body_mut().as_reader().take(2 * 1024 * 1024).read_to_end(&mut buf).map_err(|e| format!("{url}: {e}"))?;
+    Ok(buf)
+}
+
+fn is_fork_release_tag(tag: &str) -> bool {
+    (tag.starts_with("intl-v") || tag.starts_with("pl-v")) && parse_intl_version(tag).is_some()
+}
+
+fn verify_with_key(body: &[u8], sig_b64: &[u8], key_hex: &str) -> Result<(), String> {
+    let sig = base64::engine::general_purpose::STANDARD
+        .decode(String::from_utf8_lossy(sig_b64).trim())
+        .map_err(|_| "signature is not base64".to_string())?;
+    let key = hex::decode(key_hex).map_err(|_| "bad key".to_string())?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(body, &sig)
+        .map_err(|_| "update signature is not valid".to_string())
+}
+
+fn verify_sha256sums(sums_text: &str, files: &[FileEntry]) -> Result<(), String> {
+    let mut map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for line in sums_text.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(hash), Some(name)) = (parts.next(), parts.next()) {
+            let clean = name.trim_start_matches('*');
+            map.insert(clean.to_string(), hash.to_ascii_lowercase());
+        }
+    }
+    for f in files {
+        let fname = f.url.rsplit('/').next().unwrap_or(&f.name);
+        if let Some(expected) = map.get(fname) {
+            if expected != &f.sha256.to_ascii_lowercase() {
+                return Err(format!("checksum mismatch between manifest and SHA256SUMS for {fname}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks the fork's GitHub Releases API for the newest `intl-v*` / `pl-v*` release.
+fn fetch_fork_manifest() -> Result<(Manifest, Vec<String>), String> {
+    let api_url = format!("https://api.github.com/repos/{FORK_REPO}/releases?per_page=15");
+    let raw = fetch_small_ua(&api_url)?;
+    let releases: Vec<Value> = serde_json::from_slice(&raw).map_err(|e| format!("releases JSON: {e}"))?;
+
+    let mut candidates_rel: Vec<((u64, u64, u64, u64), &Value)> = Vec::new();
+    for r in &releases {
+        if r["draft"].as_bool() == Some(true) || r["prerelease"].as_bool() == Some(true) {
+            continue;
+        }
+        let tag = r["tag_name"].as_str().unwrap_or("");
+        if !is_fork_release_tag(tag) {
+            continue;
+        }
+        if let Some(ver) = parse_intl_version(tag) {
+            candidates_rel.push((ver, r));
+        }
+    }
+    candidates_rel.sort_by(|a, b| b.0.cmp(&a.0));
+    let Some((_, rel)) = candidates_rel.first() else {
+        return Err(format!("no OpenU60 International release found on {FORK_REPO}"));
+    };
+
+    let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
+    let expected_prefix = format!("https://github.com/{FORK_REPO}/releases/download/{tag}/");
+    let assets = rel["assets"].as_array().ok_or("release has no assets")?;
+    let find_asset = |name: &str| -> Option<String> {
+        assets.iter().find(|a| a["name"].as_str() == Some(name)).and_then(|a| a["browser_download_url"].as_str()).map(String::from)
+    };
+    let manifest_url = find_asset("fork-manifest.json").ok_or("fork-manifest.json missing in release")?;
+    if !manifest_url.starts_with(&expected_prefix) {
+        return Err("refusing manifest from unexpected URL".into());
+    }
+    let body = fetch_small(&manifest_url)?;
+
+    if let Some(pub_hex) = FORK_PUBLIC_KEY_HEX {
+        let sig_url = find_asset("fork-manifest.json.sig").ok_or("fork-manifest.json.sig missing in signed release")?;
+        if !sig_url.starts_with(&expected_prefix) {
+            return Err("refusing signature from unexpected URL".into());
+        }
+        let sig = fetch_small(&sig_url)?;
+        verify_with_key(&body, &sig, pub_hex)?;
+    }
+
+    let mut m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("fork-manifest.json: {e}"))?;
+    m.tag = tag.clone();
+    let files = m.channels.get(CHANNEL).ok_or_else(|| format!("no files for channel {CHANNEL}"))?;
+    for f in files {
+        if !f.url.starts_with(&expected_prefix) {
+            return Err(format!("refusing file URL outside {FORK_REPO}: {}", f.url));
+        }
+    }
+    if let Some(sums_url) = find_asset("SHA256SUMS") {
+        if sums_url.starts_with(&expected_prefix) {
+            let sums_bytes = fetch_small(&sums_url)?;
+            verify_sha256sums(&String::from_utf8_lossy(&sums_bytes), files)?;
+        }
+    }
+    let base = expected_prefix.trim_end_matches('/').to_string();
+    Ok((m, vec![base]))
+}
+
 /// Downloads and checks the signed manifest: the newest one any source has.
 pub fn fetch_manifest() -> Result<(Manifest, Vec<String>), String> {
+    if CHANNEL == "intl" && TEST_URL.is_none() {
+        return fetch_fork_manifest();
+    }
     let results = ask_sources(&sources());
     for r in &results {
         match &r.result {
@@ -249,17 +410,12 @@ fn candidates(f: &FileEntry, preferred: &[String], all: &[String]) -> Vec<String
 }
 
 fn verify(body: &[u8], sig_b64: &[u8]) -> Result<(), String> {
-    let sig = base64::engine::general_purpose::STANDARD
-        .decode(String::from_utf8_lossy(sig_b64).trim())
-        .map_err(|_| "signature is not base64".to_string())?;
-    let key = hex::decode(PUBLIC_KEY_HEX).map_err(|_| "bad key".to_string())?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(body, &sig)
-        .map_err(|_| "update signature is not valid".to_string())
+    verify_with_key(body, sig_b64, PUBLIC_KEY_HEX)
 }
 
 fn files_for(m: &Manifest) -> Result<Vec<FileEntry>, String> {
     let files = m.channels.get(CHANNEL).cloned().ok_or_else(|| format!("no files for channel {CHANNEL}"))?;
+    let fork_prefix = format!("https://github.com/{FORK_REPO}/releases/download/");
     for f in &files {
         if target(&f.name).is_none() {
             return Err(format!("unexpected file {}", f.name));
@@ -268,6 +424,9 @@ fn files_for(m: &Manifest) -> Result<Vec<FileEntry>, String> {
         let scheme_ok = f.url.starts_with("https://") || (http_allowed() && f.url.starts_with("http://"));
         if !scheme_ok || f.sha256.len() != 64 {
             return Err(format!("bad entry for {}", f.name));
+        }
+        if CHANNEL == "intl" && TEST_URL.is_none() && !f.url.starts_with(&fork_prefix) {
+            return Err(format!("refusing non-fork URL for {}", f.name));
         }
     }
     if !files.iter().any(|f| f.name == "zte-agent") {
@@ -292,18 +451,29 @@ pub fn status() -> (u16, Value) {
     let s = STATE.lock().unwrap().clone();
     let latest = s.latest.as_ref().map(|m| {
         let size: u64 = m.channels.get(CHANNEL).map(|f| f.iter().map(|x| x.size).sum()).unwrap_or(0);
+        let available = if !supported() {
+            false
+        } else if CHANNEL == "intl" {
+            is_newer_fork_version(&m.version, version(), m.build, build())
+        } else {
+            m.build > build()
+        };
         json!({
             "build": m.build,
             "version": m.version,
+            "upstream_version": m.upstream_version,
+            "upstream_sha": m.upstream_sha,
+            "tag": m.tag,
             "date": m.date,
             "notes": m.notes,
             "size": size,
-            "available": supported() && m.build > build(),
+            "available": available,
         })
     });
     let last: Option<LastResult> = read_json(&format!("{DIR}/result.json"));
     (200, json!({"ok": true, "data": {
         "channel": CHANNEL,
+        "fork_repo": FORK_REPO,
         "build": build(),
         "version": version(),
         "supported": supported(),
@@ -389,7 +559,12 @@ pub fn apply() -> (u16, Value) {
         let Some(m) = s.latest.clone() else {
             return (409, json!({"ok": false, "error": "check for updates first"}));
         };
-        if m.build <= build() {
+        let up_to_date = if CHANNEL == "intl" {
+            !is_newer_fork_version(&m.version, version(), m.build, build())
+        } else {
+            m.build <= build()
+        };
+        if up_to_date {
             return (409, json!({"ok": false, "error": "already up to date"}));
         }
         s.state = "downloading".into();
@@ -481,6 +656,15 @@ fn run(m: &Manifest, from: &[String]) -> Result<(), String> {
     // Keep what runs now, and a script that puts it back.
     let _ = std::fs::remove_dir_all(&previous);
     std::fs::create_dir_all(&previous).map_err(|e| e.to_string())?;
+    // Back up persistent configuration (language preference, screen settings) alongside previous binaries.
+    let lang_file = crate::i18n::state_path();
+    if lang_file.exists() {
+        let _ = std::fs::copy(&lang_file, previous.join("language.json"));
+    }
+    let screen_cfg = Path::new("/data/openu60/screen/settings.json");
+    if screen_cfg.exists() {
+        let _ = std::fs::copy(screen_cfg, previous.join("screen-settings.json"));
+    }
     let mut restore = String::from("#!/bin/sh\n# Puts back the router software that ran before the last update.\n");
     for f in &files {
         let dest = target(&f.name).unwrap();
@@ -583,7 +767,26 @@ mod tests {
     use super::*;
 
     fn manifest(build: u32) -> Manifest {
-        Manifest { build, version: format!("0.0.{build}"), date: String::new(), notes: Value::Null, channels: Default::default() }
+        Manifest {
+            build,
+            version: format!("0.0.{build}"),
+            upstream_version: String::new(),
+            upstream_sha: String::new(),
+            tag: String::new(),
+            date: String::new(),
+            notes: Value::Null,
+            channels: Default::default(),
+        }
+    }
+
+    #[test]
+    fn parses_and_compares_fork_versions_numerically() {
+        assert_eq!(parse_intl_version("0.2.22-r1"), Some((0, 2, 22, 1)));
+        assert_eq!(parse_intl_version("intl-v0.2.22-r10"), Some((0, 2, 22, 10)));
+        assert_eq!(parse_intl_version("pl-v0.2.23-r1"), Some((0, 2, 23, 1)));
+        assert!(is_newer_fork_version("0.2.22-r10", "0.2.22-r2", 0, 0));
+        assert!(is_newer_fork_version("0.2.23-r1", "0.2.22-r99", 0, 0));
+        assert!(!is_newer_fork_version("0.2.22-r1", "0.2.22-r1", 1, 1));
     }
 
     fn answer(base: &str, r: Result<u32, &str>) -> SourceResult {

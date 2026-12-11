@@ -233,8 +233,8 @@ fn handle_request(mut request: Request, state: &AppState) {
         );
     }
 
-    // Auth check — skip for login endpoint
-    let needs_auth = path != "/api/auth/login";
+    // Auth check — skip for login endpoint and read-only language query
+    let needs_auth = path != "/api/auth/login" && !(method == Method::Get && path == "/api/system/language");
     if needs_auth {
         let authorized = request
             .headers()
@@ -461,6 +461,8 @@ pub fn route(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u16
         (&Method::Get, "/api/system/time") => crate::clock::get(),
         (&Method::Put, "/api/system/time") => crate::clock::set(body),
         (&Method::Get, "/api/system/timezones") => crate::clock::zones(),
+        (&Method::Get, "/api/system/language") => crate::i18n::get(),
+        (&Method::Put, "/api/system/language") => crate::i18n::put(body),
         (&Method::Get, "/api/data-plan") => state.data_plan.get(),
         (&Method::Put, "/api/data-plan") => state.data_plan.set(body),
         (&Method::Get, "/api/modem/status") => handlers::modem_status(state),

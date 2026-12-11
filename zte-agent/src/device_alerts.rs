@@ -62,9 +62,13 @@ pub fn start(state: Arc<AppState>) {
     {
         let state = Arc::clone(&state);
         crate::missed::set_hook(Box::new(move |number: &str| {
-            let zh_body = format!("{number} 给你打过电话");
-            let en_body = format!("Missed call from {number}");
-            state.push.notify_device(Kind::Missed, ("未接来电", &zh_body), ("Missed call", &en_body), "openu60-missed");
+            state.push.notify_device_key(
+                Kind::Missed,
+                "alert.missed.title",
+                Some("alert.missed.body"),
+                &[("number", number)],
+                "openu60-missed",
+            );
         }));
     }
     let monitor = Arc::clone(&state);
@@ -91,9 +95,14 @@ fn monitor_loop(state: Arc<AppState>) {
                 for level in [10u8, 20] {
                     if capacity <= level as f64 && level < low_level {
                         low_level = level;
-                        let zh = format!("电量还剩 {}%，记得给 U60 充电，没电后就收不到短信和电话了。", capacity as i64);
-                        let en = format!("Battery at {}%. Charge the U60 or it will stop receiving SMS and calls.", capacity as i64);
-                        push.notify_device(Kind::Device(DeviceAlert::Battery), ("U60 电量低", &zh), ("U60 battery low", &en), "openu60-battery");
+                        let pct = (capacity as i64).to_string();
+                        push.notify_device_key(
+                            Kind::Device(DeviceAlert::Battery),
+                            "alert.battery.title",
+                            Some("alert.battery.body"),
+                            &[("pct", &pct)],
+                            "openu60-battery",
+                        );
                         break;
                     }
                 }
@@ -110,9 +119,14 @@ fn monitor_loop(state: Arc<AppState>) {
             } else if was_charging && !charged_sent && (held || status == "Full" || (status == "Not charging" && capacity >= 60.0)) {
                 charged_sent = true;
                 was_charging = false;
-                let zh = format!("已充到 {}%。", capacity as i64);
-                let en = format!("Charged to {}%.", capacity as i64);
-                push.notify_device(Kind::Device(DeviceAlert::Charged), ("U60 充电完成", &zh), ("U60 charged", &en), "openu60-charged");
+                let pct = (capacity as i64).to_string();
+                push.notify_device_key(
+                    Kind::Device(DeviceAlert::Charged),
+                    "alert.charged.title",
+                    Some("alert.charged.body"),
+                    &[("pct", &pct)],
+                    "openu60-charged",
+                );
             } else if discharging {
                 was_charging = false;
             }
@@ -121,11 +135,22 @@ fn monitor_loop(state: Arc<AppState>) {
                 let bad = if heat.alerted { t >= 45.0 } else { t >= 50.0 };
                 match heat.step(bad, 2) {
                     Some(true) => {
-                        let zh = format!("电池温度 {t:.0}°C，请把 U60 放到通风处，避免暴晒或捂在包里。");
-                        let en = format!("Battery at {t:.0}°C. Move the U60 somewhere cooler and ventilated.");
-                        push.notify_device(Kind::Device(DeviceAlert::Temperature), ("U60 温度过高", &zh), ("U60 is hot", &en), "openu60-temp");
+                        let temp = format!("{t:.0}");
+                        push.notify_device_key(
+                            Kind::Device(DeviceAlert::Temperature),
+                            "alert.temp.hot.title",
+                            Some("alert.temp.hot.body"),
+                            &[("temp", &temp)],
+                            "openu60-temp",
+                        );
                     }
-                    Some(false) => push.notify_device(Kind::Device(DeviceAlert::Temperature), ("U60 温度已恢复正常", ""), ("U60 has cooled down", ""), "openu60-temp"),
+                    Some(false) => push.notify_device_key(
+                        Kind::Device(DeviceAlert::Temperature),
+                        "alert.temp.cool.title",
+                        None,
+                        &[],
+                        "openu60-temp",
+                    ),
                     None => {}
                 }
             }
@@ -137,25 +162,39 @@ fn monitor_loop(state: Arc<AppState>) {
         let has_service = num(&sig, "nr5g_rsrp").map(|v| v != 0.0).unwrap_or(false)
             || num(&sig, "lte_rsrp").map(|v| v != 0.0).unwrap_or(false);
         match service.step(!has_service, GRACE_CHECKS) {
-            Some(true) => push.notify_device(
+            Some(true) => push.notify_device_key(
                 Kind::Device(DeviceAlert::Service),
-                ("U60 没有信号", "SIM 卡没有服务，暂时收不到短信和电话。请检查 SIM 卡或换个位置。"),
-                ("U60 has no service", "No mobile service: SMS and calls cannot arrive. Check the SIM or move the router."),
+                "alert.service.lost.title",
+                Some("alert.service.lost.body"),
+                &[],
                 "openu60-service",
             ),
-            Some(false) => push.notify_device(Kind::Device(DeviceAlert::Service), ("U60 信号已恢复", "又可以收短信和电话了。"), ("U60 service is back", "SMS and calls can arrive again."), "openu60-service"),
+            Some(false) => push.notify_device_key(
+                Kind::Device(DeviceAlert::Service),
+                "alert.service.back.title",
+                Some("alert.service.back.body"),
+                &[],
+                "openu60-service",
+            ),
             None => {}
         }
         if has_service {
             let ims = crate::ims_guard::ims_registered();
             match volte.step(ims == Some(false), GRACE_CHECKS) {
-                Some(true) => push.notify_device(
+                Some(true) => push.notify_device_key(
                     Kind::Device(DeviceAlert::Volte),
-                    ("VoLTE 未注册", "国内来电可能打不进来，路由器正在自动重试。"),
-                    ("VoLTE not registered", "Incoming calls may fail; the router keeps retrying."),
+                    "alert.volte.lost.title",
+                    Some("alert.volte.lost.body"),
+                    &[],
                     "openu60-volte",
                 ),
-                Some(false) => push.notify_device(Kind::Device(DeviceAlert::Volte), ("VoLTE 已恢复", "可以正常接打电话了。"), ("VoLTE is back", "Calls work again."), "openu60-volte"),
+                Some(false) => push.notify_device_key(
+                    Kind::Device(DeviceAlert::Volte),
+                    "alert.volte.back.title",
+                    Some("alert.volte.back.body"),
+                    &[],
+                    "openu60-volte",
+                ),
                 None => {}
             }
         }
@@ -163,13 +202,20 @@ fn monitor_loop(state: Arc<AppState>) {
         // Wi-Fi uplink (only meaningful in client/repeater mode).
         let down = crate::wifi_wan::uplink_state() == Some(false);
         match uplink.step(down, GRACE_CHECKS) {
-            Some(true) => push.notify_device(
+            Some(true) => push.notify_device_key(
                 Kind::Device(DeviceAlert::Uplink),
-                ("Wi-Fi 上行断开", "U60 连不上家里的 Wi-Fi，正在自动重连；如果开着移动数据，会改走 SIM 卡流量。"),
-                ("Wi-Fi uplink lost", "The U60 lost the home Wi-Fi and keeps reconnecting; with mobile data on it uses the SIM meanwhile."),
+                "alert.uplink.lost.title",
+                Some("alert.uplink.lost.body"),
+                &[],
                 "openu60-uplink",
             ),
-            Some(false) => push.notify_device(Kind::Device(DeviceAlert::Uplink), ("Wi-Fi 上行已恢复", ""), ("Wi-Fi uplink is back", ""), "openu60-uplink"),
+            Some(false) => push.notify_device_key(
+                Kind::Device(DeviceAlert::Uplink),
+                "alert.uplink.back.title",
+                None,
+                &[],
+                "openu60-uplink",
+            ),
             None => {}
         }
 

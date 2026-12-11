@@ -6,6 +6,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::i18n;
 
 const ANON: &str = "00000000000000000000000000000000";
 
@@ -34,13 +35,13 @@ fn call(a: &ureq::Agent, gw: &str, session: &str, object: &str, method: &str, pa
         .header("Origin", &format!("http://{gw}"))
         .header("X-Requested-With", "XMLHttpRequest")
         .send(body.to_string())
-        .map_err(|e| format!("连不上 http://{gw}：{e}。请确认电脑连着路由器的 Wi-Fi 或 USB 网络。"))?;
-    let text = resp.body_mut().read_to_string().map_err(|e| format!("读取回应失败：{e}"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|_| "路由器的回应看不懂（这是中兴 U60 Pro 吗？）".to_string())?;
-    let result = v.get(0).and_then(|r| r.get("result")).and_then(|r| r.as_array()).ok_or("路由器的回应看不懂")?;
+        .map_err(|e| i18n::tr("web.connErr", &[("gw", gw), ("err", &e.to_string())]))?;
+    let text = resp.body_mut().read_to_string().map_err(|e| i18n::tr("web.readErr", &[("err", &e.to_string())]))?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| i18n::t("web.badJson"))?;
+    let result = v.get(0).and_then(|r| r.get("result")).and_then(|r| r.as_array()).ok_or_else(|| i18n::t("web.badResp"))?;
     if let Some(code) = result.first().and_then(|c| c.as_i64()) {
         if code != 0 {
-            return Err(format!("路由器拒绝了请求（错误 {code}）"));
+            return Err(i18n::tr("web.rejected", &[("code", &code.to_string())]));
         }
     }
     Ok(result.get(1).cloned().unwrap_or(Value::Null))
@@ -56,16 +57,16 @@ pub fn set_usb_mode(gw: &str, password: &str, mode: &str) -> Result<(), String> 
     let a = agent();
     let info = call(&a, gw, ANON, "zwrt_web", "web_login_info", json!({"": ""}))?;
     let salt = info.get("zte_web_sault").and_then(|s| s.as_str()).filter(|s| !s.is_empty()).ok_or_else(|| {
-        format!("路由器没有返回登录参数，确认地址是 {gw}，并且这台电脑连着它。")
+        i18n::tr("web.noParams", &[("gw", gw)])
     })?;
     let h2 = sha_upper(&(sha_upper(password) + salt));
     let login = call(&a, gw, ANON, "zwrt_web", "web_login", json!({"password": h2}))
-        .map_err(|_| "后台密码不对，或者登录次数太多被暂时锁定了。".to_string())?;
+        .map_err(|_| i18n::t("web.badPw"))?;
     let session = login
         .get("ubus_rpc_session")
         .and_then(|s| s.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or("后台密码不对，或者登录次数太多被暂时锁定了。")?;
+        .ok_or_else(|| i18n::t("web.badPw"))?;
     call(&a, gw, session, "zwrt_bsp.usb", "set", json!({"mode": mode}))?;
     Ok(())
 }

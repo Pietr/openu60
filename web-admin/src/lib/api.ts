@@ -5,6 +5,8 @@
  * 认证：POST /api/auth/login 获取 Bearer token（1 小时有效期，服务重启失效）。
  */
 
+import { tGlobal } from '../i18n'
+
 const TOKEN_KEY = 'u60_token'
 
 export class ApiError extends Error {
@@ -48,7 +50,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
   } catch {
-    throw new ApiError('无法连接设备，请检查网络', 0)
+    throw new ApiError(tGlobal('api.networkError'), 0)
   }
 
   let json: any = null
@@ -61,10 +63,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (res.status === 401) {
     clearToken()
     onUnauthorized?.()
-    throw new ApiError(json?.error || '登录已过期，请重新登录', 401)
+    throw new ApiError(json?.error || tGlobal('api.sessionExpired'), 401)
   }
   if (!res.ok || json?.ok === false) {
-    throw new ApiError(json?.error || `请求失败 (${res.status})`, res.status)
+    throw new ApiError(json?.error || tGlobal('api.requestFailed', { status: res.status }), res.status)
   }
   return (json?.data ?? json) as T
 }
@@ -112,7 +114,7 @@ export async function requestRaw<T = any>(
   try {
     res = await fetch(path, { method, headers, body })
   } catch {
-    throw new ApiError('无法连接设备，请检查网络', 0)
+    throw new ApiError(tGlobal('api.networkError'), 0)
   }
   let json: any = null
   try {
@@ -123,10 +125,10 @@ export async function requestRaw<T = any>(
   if (res.status === 401) {
     clearToken()
     onUnauthorized?.()
-    throw new ApiError(json?.error || '登录已过期，请重新登录', 401)
+    throw new ApiError(json?.error || tGlobal('api.sessionExpired'), 401)
   }
   if (!res.ok || json?.ok === false) {
-    throw new ApiError(json?.error || `请求失败 (${res.status})`, res.status)
+    throw new ApiError(json?.error || tGlobal('api.requestFailed', { status: res.status }), res.status)
   }
   return (json?.data ?? json) as T
 }
@@ -146,7 +148,7 @@ export function uploadBinary<T = any>(
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && onProgress) onProgress(Math.round((ev.loaded / ev.total) * 100))
     }
-    xhr.onerror = () => reject(new ApiError('上传失败：网络错误', 0))
+    xhr.onerror = () => reject(new ApiError(tGlobal('api.uploadNetworkError'), 0))
     xhr.onload = () => {
       let json: any = null
       try {
@@ -157,11 +159,11 @@ export function uploadBinary<T = any>(
       if (xhr.status === 401) {
         clearToken()
         onUnauthorized?.()
-        reject(new ApiError(json?.error || '登录已过期，请重新登录', 401))
+        reject(new ApiError(json?.error || tGlobal('api.sessionExpired'), 401))
         return
       }
       if (xhr.status < 200 || xhr.status >= 300 || json?.ok === false) {
-        reject(new ApiError(json?.error || `上传失败 (${xhr.status})`, xhr.status))
+        reject(new ApiError(json?.error || tGlobal('api.uploadFailed', { status: xhr.status }), xhr.status))
         return
       }
       resolve((json?.data ?? json) as T)

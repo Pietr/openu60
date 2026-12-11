@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import Layout from './components/Layout'
 import { Toaster } from './components/ui'
 import { getToken } from './lib/api'
+import { I18nProvider } from './i18n'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import SignalPage from './pages/Signal'
@@ -29,34 +30,36 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Toaster />
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route
-          element={
-            <RequireAuth>
-              <Layout />
-            </RequireAuth>
-          }
-        >
-          <Route index element={<Dashboard />} />
-          <Route path="signal" element={<SignalPage />} />
-          <Route path="sms" element={<SmsPage />} />
-          <Route path="call" element={<CallPage />} />
-          <Route path="network" element={<NetworkPage />} />
-          <Route path="cells" element={<CellsPage />} />
-          <Route path="wifi" element={<WifiPage />} />
-          <Route path="router" element={<RouterPage />} />
-          <Route path="sim" element={<SimPage />} />
-          <Route path="device" element={<DevicePage />} />
-          <Route path="tools" element={<ToolsPage />} />
-          <Route path="mihomo" element={<MihomoPage />} />
-          <Route path="tailscale" element={<TailscalePage />} />
-          <Route path="diag" element={<DiagnosticsPage />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
+    <I18nProvider>
+      <BrowserRouter>
+        <Toaster />
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          >
+            <Route index element={<Dashboard />} />
+            <Route path="signal" element={<SignalPage />} />
+            <Route path="sms" element={<SmsPage />} />
+            <Route path="call" element={<CallPage />} />
+            <Route path="network" element={<NetworkPage />} />
+            <Route path="cells" element={<CellsPage />} />
+            <Route path="wifi" element={<WifiPage />} />
+            <Route path="router" element={<RouterPage />} />
+            <Route path="sim" element={<SimPage />} />
+            <Route path="device" element={<DevicePage />} />
+            <Route path="tools" element={<ToolsPage />} />
+            <Route path="mihomo" element={<MihomoPage />} />
+            <Route path="tailscale" element={<TailscalePage />} />
+            <Route path="diag" element={<DiagnosticsPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </I18nProvider>
   )
 }

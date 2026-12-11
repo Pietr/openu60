@@ -1,32 +1,44 @@
-# UFI-TOOLS 插件：SIM 随行 / OpenU60 安装与更新
+# UFI-TOOLS Plugin: OpenU60 International Installer & Updater
 
-给已经在中兴 U60 Pro 上装了 [UFI-TOOLS](https://github.com/kanoqwq/UFI-TOOLS) 的用户：不用电脑，在 UFI-TOOLS 网页里安装、在线更新或卸载 OpenU60。
+*Languages: English · [Polski](#polski) · [简体中文](#简体中文)*
 
-## 用法
+For ZTE U60 Pro routers running [UFI-TOOLS](https://github.com/kanoqwq/UFI-TOOLS): install, update, or uninstall OpenU60 directly from the router web UI without a computer.
 
-1. 在 UFI-TOOLS 里打开「高级功能」（插件需要 root 权限），等 1–2 分钟生效。
-2. 下载 [`SIM随行-OpenU60安装.js`](SIM随行-OpenU60安装.js)，在 UFI-TOOLS「插件 → 添加插件」里导入并启用。
-3. 页面下方会多出「SIM 随行 / OpenU60」卡片，点「展开」：
-   - **安装**：选「带作者的中继」（在外面也能用手机连路由器）或「不带中继」。装好后会弹出 **SIM 随行密码**，只显示一次，请抄下来，iPhone App「SIM 随行」配对时要用。
-   - **在线更新**：有新版本时出现。路由器上的 OpenU60 会自己下载、核对签名后安装，新版本启动不了会自动恢复旧版本；密码和配对都保留。
-   - **重新安装**：旧版本（还不支持在线更新）用它更新一次，保留密码。
-   - **卸载**：恢复原厂屏幕和热点模式，/data/openu60 里的数据保留。
+## Usage
 
-如果已经在用别的屏幕插件（比如「U60 屏幕界面」），安装时勾选「不装触摸屏程序」，免得两个屏幕程序抢屏幕。
+1. Enable **Advanced Features** in UFI-TOOLS (root access required) and wait 1–2 minutes.
+2. Import and enable [`SIM随行-OpenU60安装.js`](SIM随行-OpenU60安装.js) under **Plugins -> Add Plugin**.
+3. Expand **OpenU60 International** at the bottom of the page, pick your language (**EN / PL / 中文**) and release source (**OpenU60 International Fork** or **Official Upstream**):
+   - **Install / Reinstall**: sets up `zte-agent`, `openu60-screen`, and autostart, then displays the generated admin password once.
+   - **Online Update**: updates the agent via `/api/update/*` with SHA-256 verification and automatic rollback.
+   - **Uninstall**: restores the stock ZTE screen and hotspot mode while keeping `/data/openu60` settings.
 
-## 它做了什么
-
-插件只是一个按钮界面。实际工作由路由器上的 [`openu60-netinstall.sh`](../../scripts/u60/device/openu60-netinstall.sh) 完成：
-
-- 从本仓库 Releases 的 `router-update` 下载发布清单，用 Ed25519 公钥核对签名，再逐个核对文件的 SHA-256，任何一项不对就停止。
-- 之后的步骤和电脑上的安装程序一样：关闭中兴固件自动升级和云服务、安装程序和开机启动、生成密码、启动并检查。
-- 在线更新调用 OpenU60 自带的更新接口（和手机 App 里的「路由器软件」是同一套）。
-
-也可以不用 UFI-TOOLS，直接在路由器的 root shell 里运行：
+## CLI Usage on Router Shell
 
 ```sh
-curl -fsSL -o /tmp/openu60-netinstall.sh https://github.com/Yakultt-t/openu60/releases/download/router-update/openu60-netinstall.sh
-sh /tmp/openu60-netinstall.sh install relay     # 加 noscreen 不装触摸屏程序
-sh /tmp/openu60-netinstall.sh ota               # 在线更新
-sh /tmp/openu60-netinstall.sh status
+curl -fsSL -o /tmp/openu60-netinstall.sh https://github.com/Pietr/openu60/releases/download/router-update/openu60-netinstall.sh
+OPENU60_LANG=en-US sh /tmp/openu60-netinstall.sh install intl    # add noscreen to skip touchscreen UI
+OPENU60_LANG=en-US sh /tmp/openu60-netinstall.sh ota             # online update
+OPENU60_LANG=en-US sh /tmp/openu60-netinstall.sh status
 ```
+
+---
+
+## Polski
+
+Dla routerów ZTE U60 Pro z zainstalowanym [UFI-TOOLS](https://github.com/kanoqwq/UFI-TOOLS): instalacja, aktualizacja i odinstalowanie OpenU60 bezpośrednio z przeglądarki bez użycia komputera.
+
+1. Włącz **Funkcje zaawansowane (Advanced Features)** w UFI-TOOLS (wymaga uprawnień root) i odczekaj 1–2 minuty.
+2. Zaimportuj plik [`SIM随行-OpenU60安装.js`](SIM随行-OpenU60安装.js) w zakładce **Wtyczki -> Dodaj wtyczkę**.
+3. Rozwiń sekcję **OpenU60 International**, wybierz język (**EN / PL / 中文**) oraz źródło wydań (domyślnie fork `Pietr/openu60` lub upstream `Yakultt-t/openu60`).
+4. Kliknij **Zainstaluj** (zachowuje hasło przy aktualizacji i nie modyfikuje oryginalnego firmware ZTE).
+
+---
+
+## 简体中文
+
+给已安装 [UFI-TOOLS](https://github.com/kanoqwq/UFI-TOOLS) 的中兴 U60 Pro 用户提供免电脑安装、在线更新和卸载 OpenU60 的网页插件（支持 EN / PL / 中文 切换及 Fork / Upstream 源切换）：
+
+1. 在 UFI-TOOLS 里打开「高级功能」（需要 root 权限），等待 1–2 分钟生效。
+2. 在「插件 → 添加插件」中导入 [`SIM随行-OpenU60安装.js`](SIM随行-OpenU60安装.js) 并启用。
+3. 展开卡片，选择语言（EN / PL / 中文）和更新源后即可安装、在线更新或卸载；`/data/openu60` 配置会完整保留。

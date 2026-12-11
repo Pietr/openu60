@@ -15,6 +15,7 @@ import {
 import { api, fetchAll } from '../lib/api'
 import { useAsync } from '../lib/hooks'
 import { num } from '../lib/format'
+import { useI18n } from '../i18n'
 import {
   Card,
   KV,
@@ -37,6 +38,7 @@ interface UssdResult {
 }
 
 export default function SimPage() {
+  const { t } = useI18n()
   const q = useAsync(() =>
     fetchAll({
       info: () => api.get('/api/sim/info'),
@@ -64,7 +66,7 @@ export default function SimPage() {
 
   const submitPinMode = async () => {
     if (pinModeInput.length < 4) {
-      toast.error('PIN 至少 4 位数字')
+      toast.error(t('sim.pinMin4'))
       return
     }
     setPinModeBusy(true)
@@ -74,7 +76,7 @@ export default function SimPage() {
         pin_mode: pinMode === 'enable' ? 1 : 0,
         pin_encode_flag: '0',
       })
-      toast.success(pinMode === 'enable' ? 'PIN 锁已开启' : 'PIN 锁已关闭')
+      toast.success(pinMode === 'enable' ? t('sim.pinOn') : t('sim.pinOff'))
       setPinMode(null)
       setPinModeInput('')
       q.refresh()
@@ -90,13 +92,13 @@ export default function SimPage() {
   const [verifyBusy, setVerifyBusy] = useState(false)
   const submitVerify = async () => {
     if (verifyPin.length < 4) {
-      toast.error('PIN 至少 4 位数字')
+      toast.error(t('sim.pinMin4'))
       return
     }
     setVerifyBusy(true)
     try {
       await api.post('/api/sim/pin/verify', { pin_num: verifyPin, puk_num: '', pin_encode_flag: '0' })
-      toast.success('PIN 验证成功')
+      toast.success(t('sim.pinVerified'))
       setVerifyPin('')
       q.refresh()
     } catch (e: any) {
@@ -113,17 +115,17 @@ export default function SimPage() {
   const [changeBusy, setChangeBusy] = useState(false)
   const submitChange = async () => {
     if (oldPin.length < 4 || newPin.length < 4) {
-      toast.error('PIN 至少 4 位数字')
+      toast.error(t('sim.pinMin4'))
       return
     }
     if (newPin !== confirmPin) {
-      toast.error('两次输入的新 PIN 不一致')
+      toast.error(t('sim.pinMismatch'))
       return
     }
     setChangeBusy(true)
     try {
       await api.post('/api/sim/pin/change', { pin_num: oldPin, new_pin_num: newPin, pin_encode_flag: '0' })
-      toast.success('PIN 修改成功')
+      toast.success(t('sim.pinChanged'))
       setOldPin(''); setNewPin(''); setConfirmPin('')
     } catch (e: any) {
       toast.error(e.message)
@@ -138,17 +140,17 @@ export default function SimPage() {
   const [pukBusy, setPukBusy] = useState(false)
   const submitPuk = async () => {
     if (puk.length < 8) {
-      toast.error('PUK 至少 8 位数字')
+      toast.error(t('sim.pukMin8'))
       return
     }
     if (pukNewPin.length < 4) {
-      toast.error('新 PIN 至少 4 位数字')
+      toast.error(t('sim.newPinMin4'))
       return
     }
     setPukBusy(true)
     try {
       await api.post('/api/sim/pin/verify', { pin_num: pukNewPin, puk_num: puk, pin_encode_flag: '0' })
-      toast.success('PUK 解锁成功，新 PIN 已生效')
+      toast.success(t('sim.pukUnlocked'))
       setPuk(''); setPukNewPin('')
       q.refresh()
     } catch (e: any) {
@@ -168,7 +170,7 @@ export default function SimPage() {
     setUssdBusy(true)
     try {
       const r = await api.post(path, body)
-      setUssdResp({ response: String(r?.response ?? '（无响应内容）'), session_active: r?.session_active === true })
+      setUssdResp({ response: String(r?.response ?? t('call.ussdNoResp')), session_active: r?.session_active === true })
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -182,7 +184,7 @@ export default function SimPage() {
       await api.post('/api/ussd/cancel')
       setUssdResp(null)
       setUssdReply('')
-      toast.success('USSD 会话已取消')
+      toast.success(t('call.ussdCancelled'))
     } catch (e: any) {
       toast.error(e.message)
     } finally {
@@ -202,7 +204,7 @@ export default function SimPage() {
     try {
       const r = await api.post('/api/stk/select', { item_id: id })
       if (r?.supported === false) {
-        toast.error(r?.reason || 'SIM 卡不支持 STK')
+        toast.error(r?.reason || t('sim.stkNoSupport'))
       } else if (r?.type === 'menu') {
         setStkItems(r.items ?? [])
         setStkTitle(r.title ?? null)
@@ -210,7 +212,7 @@ export default function SimPage() {
       } else if (r?.type === 'display') {
         setStkDisplay(String(r.data ?? ''))
       } else {
-        toast.info('操作已提交')
+        toast.info(t('sim.actionSubmitted'))
       }
     } catch (e: any) {
       // STK 在部分 SIM/固件上不可用，优雅降级
@@ -226,15 +228,15 @@ export default function SimPage() {
   const copyImei = async () => {
     try {
       await navigator.clipboard.writeText(imei)
-      toast.success('IMEI 已复制')
+      toast.success(t('sim.imeiCopied'))
     } catch {
-      toast.error('复制失败')
+      toast.error(t('common.copyFail'))
     }
   }
 
   return (
     <div className="space-y-4">
-      <PageHeader title="SIM 卡" desc="SIM 信息 · PIN 管理 · PUK 解锁 · USSD · STK" />
+      <PageHeader title={t('sim.title')} desc={t('sim.desc')} />
 
       {q.loading && !q.data ? (
         <Card>
@@ -248,35 +250,35 @@ export default function SimPage() {
         <>
           <div className="grid gap-3 lg:grid-cols-2">
             {/* SIM 信息 */}
-            <Card title="SIM 信息" icon={<CreditCard size={15} />}>
+            <Card title={t('sim.infoCard')} icon={<CreditCard size={15} />}>
               <dl className="divide-y divide-slate-100 dark:divide-white/5">
-                <KV k="运营商" v={info?.Operator || '--'} />
+                <KV k={t('dash.carrier')} v={info?.Operator || '--'} />
                 <KV
-                  k="SIM 状态"
+                  k={t('sim.simStatus')}
                   v={
                     pukLocked ? (
-                      <Badge tone="red">等待 PUK</Badge>
+                      <Badge tone="red">{t('sim.waitPuk')}</Badge>
                     ) : pinLocked ? (
-                      <Badge tone="yellow">等待 PIN</Badge>
+                      <Badge tone="yellow">{t('sim.waitPin')}</Badge>
                     ) : (
-                      <Badge tone="green">{info?.sim_states || '正常'}</Badge>
+                      <Badge tone="green">{info?.sim_states || t('sim.normal')}</Badge>
                     )
                   }
                 />
                 <KV k="IMSI" v={info?.sim_imsi} mono />
                 <KV k="ICCID" v={info?.sim_iccid} mono />
-                <KV k="本机号码" v={info?.msisdn} mono />
+                <KV k={t('sim.msisdn')} v={info?.msisdn} mono />
                 <KV k="MCC / MNC" v={`${info?.mdm_mcc ?? '--'} / ${info?.mdm_mnc ?? '--'}`} />
-                <KV k="当前卡槽" v={info?.current_sim_slot} />
+                <KV k={t('sim.slot')} v={info?.current_sim_slot} />
                 <KV
-                  k="PIN 锁"
-                  v={pinEnabled ? <Badge tone="green">已开启</Badge> : <Badge tone="slate">已关闭</Badge>}
+                  k={t('sim.pinLock')}
+                  v={pinEnabled ? <Badge tone="green">{t('common.enabled')}</Badge> : <Badge tone="slate">{t('common.disabled')}</Badge>}
                 />
               </dl>
             </Card>
 
             {/* IMEI + 剩余次数 */}
-            <Card title="标识与尝试次数" icon={<Fingerprint size={15} />}>
+            <Card title={t('sim.idsCard')} icon={<Fingerprint size={15} />}>
               <div className="space-y-4">
                 <div>
                   <div className="mb-1 text-xs text-slate-500 dark:text-slate-400">IMEI</div>
@@ -285,14 +287,14 @@ export default function SimPage() {
                       {imei || '--'}
                     </span>
                     <Button size="sm" variant="secondary" icon={<Copy size={13} />} disabled={!imei} onClick={copyImei}>
-                      复制
+                      {t('common.copy')}
                     </Button>
                   </div>
                 </div>
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="text-slate-500 dark:text-slate-400">PIN 剩余尝试次数</span>
+                    <span className="text-slate-500 dark:text-slate-400">{t('sim.pinLeft')}</span>
                     <span className="tabular font-medium">{pinLeft != null ? `${pinLeft} / 3` : '--'}</span>
                   </div>
                   <Progress value={pinLeft != null ? (pinLeft / 3) * 100 : 0} tone="auto" />
@@ -300,15 +302,15 @@ export default function SimPage() {
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="text-slate-500 dark:text-slate-400">PUK 剩余尝试次数</span>
+                    <span className="text-slate-500 dark:text-slate-400">{t('sim.pukLeft')}</span>
                     <span className="tabular font-medium">{pukLeft != null ? `${pukLeft} / 10` : '--'}</span>
                   </div>
                   <Progress value={pukLeft != null ? (pukLeft / 10) * 100 : 0} tone="auto" />
                 </div>
 
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">网络锁解锁剩余次数</span>
-                  {trials != null ? <Badge tone="brand">{trials} 次</Badge> : <span>--</span>}
+                  <span className="text-slate-500 dark:text-slate-400">{t('sim.netLockLeft')}</span>
+                  {trials != null ? <Badge tone="brand">{t('sim.tries', { n: trials })}</Badge> : <span>--</span>}
                 </div>
               </div>
             </Card>
@@ -316,24 +318,24 @@ export default function SimPage() {
 
           <div className="grid gap-3 lg:grid-cols-2">
             {/* PIN 管理 */}
-            <Card title="PIN 管理" icon={<Lock size={15} />}>
+            <Card title={t('sim.pinMgmtCard')} icon={<Lock size={15} />}>
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-sm text-slate-700 dark:text-slate-200">PIN 锁</div>
-                    <div className="text-xs text-slate-400">开机时需输入 PIN 才能使用 SIM</div>
+                    <div className="text-sm text-slate-700 dark:text-slate-200">{t('sim.pinLock')}</div>
+                    <div className="text-xs text-slate-400">{t('sim.pinLockDesc')}</div>
                   </div>
                   <Button
                     size="sm"
                     variant={pinEnabled ? 'secondary' : 'primary'}
                     onClick={() => setPinMode(pinEnabled ? 'disable' : 'enable')}
                   >
-                    {pinEnabled ? '关闭 PIN 锁' : '开启 PIN 锁'}
+                    {pinEnabled ? t('sim.disablePin') : t('sim.enablePin')}
                   </Button>
                 </div>
 
                 <div className="border-t border-slate-100 pt-3 dark:border-white/5">
-                  <Field label="验证 PIN" hint={pinLocked ? 'SIM 当前处于锁定状态，请输入 PIN 解锁' : 'SIM 锁定后需验证 PIN 才能使用'}>
+                  <Field label={t('sim.verifyPin')} hint={pinLocked ? t('sim.verifyPinHintLocked') : t('sim.verifyPinHint')}>
                     <div className="flex gap-2">
                       <Input
                         type="password"
@@ -341,24 +343,24 @@ export default function SimPage() {
                         maxLength={8}
                         value={verifyPin}
                         onChange={(e) => setVerifyPin(e.target.value.replace(/\D/g, ''))}
-                        placeholder="输入 PIN"
+                        placeholder={t('sim.enterPin')}
                       />
                       <Button size="sm" loading={verifyBusy} onClick={submitVerify}>
-                        验证
+                        {t('sim.verifyBtn')}
                       </Button>
                     </div>
                   </Field>
                 </div>
 
                 <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-white/5">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">修改 PIN</div>
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t('sim.changePin')}</div>
                   <Input
                     type="password"
                     inputMode="numeric"
                     maxLength={8}
                     value={oldPin}
                     onChange={(e) => setOldPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="当前 PIN"
+                    placeholder={t('sim.curPin')}
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <Input
@@ -367,7 +369,7 @@ export default function SimPage() {
                       maxLength={8}
                       value={newPin}
                       onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder="新 PIN"
+                      placeholder={t('sim.newPin')}
                     />
                     <Input
                       type="password"
@@ -375,12 +377,12 @@ export default function SimPage() {
                       maxLength={8}
                       value={confirmPin}
                       onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder="确认新 PIN"
+                      placeholder={t('sim.confirmPin')}
                     />
                   </div>
                   <div className="flex justify-end">
                     <Button size="sm" variant="secondary" icon={<KeyRound size={13} />} loading={changeBusy} onClick={submitChange}>
-                      修改 PIN
+                      {t('sim.changePin')}
                     </Button>
                   </div>
                 </div>
@@ -388,35 +390,34 @@ export default function SimPage() {
             </Card>
 
             {/* PUK 解锁 */}
-            <Card title="PUK 解锁" icon={<Unlock size={15} />}>
+            <Card title={t('sim.pukCard')} icon={<Unlock size={15} />}>
               <div className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
-                当 PIN 连续输错导致 SIM 锁定时，使用运营商提供的 PUK 码解锁并设置新 PIN。
-                PUK 连续输错 10 次将导致 SIM 卡永久报废，请谨慎操作。
+                {t('sim.pukWarn')}
               </div>
               <div className="space-y-2">
-                <Field label="PUK 码">
+                <Field label={t('sim.pukCode')}>
                   <Input
                     type="password"
                     inputMode="numeric"
                     maxLength={8}
                     value={puk}
                     onChange={(e) => setPuk(e.target.value.replace(/\D/g, ''))}
-                    placeholder="8 位 PUK 码"
+                    placeholder={t('sim.pukPh')}
                   />
                 </Field>
-                <Field label="新 PIN">
+                <Field label={t('sim.newPin')}>
                   <Input
                     type="password"
                     inputMode="numeric"
                     maxLength={8}
                     value={pukNewPin}
                     onChange={(e) => setPukNewPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="4-8 位新 PIN"
+                    placeholder={t('sim.newPinPh')}
                   />
                 </Field>
                 <div className="flex justify-end">
                   <Button size="sm" variant="danger" icon={<Unlock size={13} />} loading={pukBusy} onClick={submitPuk}>
-                    PUK 解锁
+                    {t('sim.unlockPuk')}
                   </Button>
                 </div>
               </div>
@@ -425,13 +426,13 @@ export default function SimPage() {
 
           <div className="grid gap-3 lg:grid-cols-2">
             {/* USSD */}
-            <Card title="USSD 查询" icon={<Hash size={15} />}>
+            <Card title={t('call.ussdTitle')} icon={<Hash size={15} />}>
               <div className="space-y-3">
                 <div className="flex gap-2">
                   <Input
                     value={ussdCode}
                     onChange={(e) => setUssdCode(e.target.value)}
-                    placeholder="如 *123#"
+                    placeholder={t('call.ussdPlaceholder')}
                     className="font-mono"
                     onKeyDown={(e) => e.key === 'Enter' && ussdCode && ussdCall('/api/ussd/send', { code: ussdCode })}
                   />
@@ -442,18 +443,18 @@ export default function SimPage() {
                     disabled={!ussdCode}
                     onClick={() => ussdCall('/api/ussd/send', { code: ussdCode })}
                   >
-                    发送
+                    {t('common.send')}
                   </Button>
                 </div>
 
                 {ussdResp && (
                   <div className="rounded-xl bg-slate-50 p-3 dark:bg-white/5">
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="text-xs text-slate-400">响应</span>
+                      <span className="text-xs text-slate-400">{t('sim.ussdResp')}</span>
                       {ussdResp.session_active ? (
-                        <Badge tone="yellow">会话进行中</Badge>
+                        <Badge tone="yellow">{t('sim.ussdActive')}</Badge>
                       ) : (
-                        <Badge tone="slate">会话已结束</Badge>
+                        <Badge tone="slate">{t('sim.ussdEnded')}</Badge>
                       )}
                     </div>
                     <pre className="whitespace-pre-wrap break-all font-mono text-xs text-slate-700 dark:text-slate-200">
@@ -467,7 +468,7 @@ export default function SimPage() {
                     <Input
                       value={ussdReply}
                       onChange={(e) => setUssdReply(e.target.value)}
-                      placeholder="输入菜单序号回复"
+                      placeholder={t('sim.ussdReplyPh')}
                       className="font-mono"
                     />
                     <Button
@@ -477,10 +478,10 @@ export default function SimPage() {
                       disabled={!ussdReply}
                       onClick={() => ussdCall('/api/ussd/respond', { reply: ussdReply }).then(() => setUssdReply(''))}
                     >
-                      回复
+                      {t('common.reply')}
                     </Button>
                     <Button size="sm" variant="ghost" icon={<XCircle size={13} />} loading={ussdBusy} onClick={cancelUssd}>
-                      取消会话
+                      {t('call.ussdCancel')}
                     </Button>
                   </div>
                 )}
@@ -489,7 +490,7 @@ export default function SimPage() {
 
             {/* STK */}
             <Card
-              title="STK (SIM 应用)"
+              title={t('sim.stkCard')}
               icon={<LayoutGrid size={15} />}
               extra={stkTitle || stk.data?.title ? <Badge tone="brand">{stkTitle ?? stk.data?.title}</Badge> : undefined}
             >
@@ -498,9 +499,9 @@ export default function SimPage() {
               ) : stk.error && !stk.data ? (
                 <ErrorBox error={stk.error} onRetry={stk.refresh} />
               ) : !stkSupported ? (
-                <EmptyState text="当前 SIM 卡不支持 STK 应用" />
+                <EmptyState text={t('call.stkUnsupported')} />
               ) : stkList.length === 0 ? (
-                <EmptyState text={stk.data?.reason === 'no proactive command pending' ? '当前无可用 STK 菜单' : '暂无 STK 菜单'} />
+                <EmptyState text={stk.data?.reason === 'no proactive command pending' ? t('sim.stkNonePending') : t('sim.stkEmpty')} />
               ) : (
                 <div className="space-y-2">
                   {stkDisplay && (
@@ -535,23 +536,21 @@ export default function SimPage() {
       <Modal
         open={pinMode !== null}
         onClose={() => setPinMode(null)}
-        title={pinMode === 'enable' ? '开启 PIN 锁' : '关闭 PIN 锁'}
+        title={pinMode === 'enable' ? t('sim.enablePin') : t('sim.disablePin')}
         footer={
           <>
             <Button variant="secondary" onClick={() => setPinMode(null)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button variant={pinMode === 'disable' ? 'danger' : 'primary'} loading={pinModeBusy} onClick={submitPinMode}>
-              确认
+              {t('common.confirm')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            {pinMode === 'enable'
-              ? '开启后，每次设备开机都需要输入 PIN 才能使用 SIM 卡。请输入当前 PIN 确认。'
-              : '关闭后将不再要求输入 PIN。请输入当前 PIN 确认。'}
+            {pinMode === 'enable' ? t('sim.pinEnableModalDesc') : t('sim.pinDisableModalDesc')}
           </p>
           <Input
             type="password"
@@ -560,7 +559,7 @@ export default function SimPage() {
             autoFocus
             value={pinModeInput}
             onChange={(e) => setPinModeInput(e.target.value.replace(/\D/g, ''))}
-            placeholder="当前 PIN"
+            placeholder={t('sim.curPin')}
           />
         </div>
       </Modal>
