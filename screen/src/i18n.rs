@@ -144,13 +144,21 @@ fn map_for(lang: Lang) -> &'static HashMap<String, String> {
     }
 }
 
-pub fn tr(lang: Lang, key: &str) -> &'static str {
-    if let Some(v) = map_for(lang).get(key) {
+fn lookup_with_fallback<'a>(
+    primary: &'a HashMap<String, String>,
+    fallback: &'a HashMap<String, String>,
+    key: &str,
+) -> &'a str {
+    if let Some(v) = primary.get(key) {
         if !v.trim().is_empty() {
             return v.as_str();
         }
     }
-    EN_MAP.get(key).map(|s| s.as_str()).unwrap_or("")
+    fallback.get(key).map(|s| s.as_str()).unwrap_or("")
+}
+
+pub fn tr(lang: Lang, key: &str) -> &'static str {
+    lookup_with_fallback(map_for(lang), &EN_MAP, key)
 }
 
 pub fn tr_args(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
@@ -198,13 +206,61 @@ mod tests {
     }
 
     #[test]
-    fn polish_and_chinese_translations_work() {
-        assert_eq!(tr(Lang::EnUs, "settings.language"), "Language");
+    fn polish_translations_and_diacritics_work() {
         assert_eq!(tr(Lang::PlPl, "settings.language"), "Język");
+        assert_eq!(tr(Lang::PlPl, "lang.setup.title"), "Wybierz język");
+        assert_eq!(tr(Lang::PlPl, "lang.setup.confirm"), "Zatwierdź");
+        assert_eq!(tr(Lang::PlPl, "power.reboot"), "Uruchom ponownie");
+        assert_eq!(tr(Lang::PlPl, "sms.title"), "Wiadomości");
+        assert_eq!(tr(Lang::PlPl, "charge.title"), "Ładowanie");
+        assert_eq!(tr(Lang::PlPl, "pair.title"), "Połączenie i parowanie");
+        assert_eq!(tr(Lang::PlPl, "time.src_network"), "Sieć komórkowa");
+        assert_ne!(
+            tr(Lang::PlPl, "power.reboot"),
+            tr(Lang::EnUs, "power.reboot")
+        );
+
+        assert!(tr(Lang::PlPl, "common.connecting").contains('ą'));
+        assert!(tr(Lang::PlPl, "time.src_network").contains('ć'));
+        assert!(tr(Lang::PlPl, "settings.language").contains('ę'));
+        assert!(tr(Lang::PlPl, "power.shutdown").contains('ł'));
+        assert!(tr(Lang::PlPl, "pair.title").contains('ń'));
+        assert!(tr(Lang::PlPl, "exit.stock").contains('ó'));
+        assert!(tr(Lang::PlPl, "sms.title").contains('ś'));
+        assert!(tr(Lang::PlPl, "lang.setup.confirm").contains('ź'));
+    }
+
+    #[test]
+    fn chinese_translations_work() {
         assert_eq!(tr(Lang::ZhCn, "settings.language"), "语言");
-        assert!(
-            tr(Lang::PlPl, "more.reboot").contains('ó')
-                || tr(Lang::PlPl, "network.title").contains('ć')
+        assert_eq!(tr(Lang::ZhCn, "power.reboot"), "重启");
+        assert_eq!(tr(Lang::ZhCn, "sms.title"), "短信");
+        assert_eq!(tr(Lang::ZhCn, "charge.title"), "充电");
+        assert_eq!(tr(Lang::ZhCn, "network.unit_devices"), "台");
+        assert_eq!(tr(Lang::ZhCn, "adblock.unit_times"), "次");
+    }
+
+    #[test]
+    fn missing_or_empty_key_falls_back_to_english() {
+        let mut partial = HashMap::new();
+        partial.insert("settings.language".to_string(), "Język".to_string());
+        partial.insert("power.reboot".to_string(), "   ".to_string());
+
+        assert_eq!(
+            lookup_with_fallback(&partial, &EN_MAP, "settings.language"),
+            "Język"
+        );
+        assert_eq!(
+            lookup_with_fallback(&partial, &EN_MAP, "power.reboot"),
+            "Reboot"
+        );
+        assert_eq!(
+            lookup_with_fallback(&partial, &EN_MAP, "common.back"),
+            tr(Lang::EnUs, "common.back")
+        );
+        assert_eq!(
+            lookup_with_fallback(&partial, &EN_MAP, "missing.unknown.key"),
+            ""
         );
     }
 
