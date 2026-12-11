@@ -41,6 +41,17 @@ def find_openssl() -> str | None:
     return None
 
 
+def find_bash() -> str | None:
+    if os.name == "nt":
+        for candidate in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+        ):
+            if Path(candidate).is_file():
+                return candidate
+    return shutil.which("bash")
+
+
 def validate_workflow_text(text: str) -> None:
     if re.search(r"^\s*ref:\s*main\s*$", text, re.MULTILINE):
         raise SystemExit("FAIL: fork-release.yml must not hardcode `ref: main`")
@@ -58,11 +69,17 @@ def validate_workflow_text(text: str) -> None:
         raise SystemExit("FAIL: fork-release.yml must not fall back to HEAD, --short, or sync/upstream-main for UPSTREAM_SHA")
     if re.search(r"\|\s*python3\s+-\s*<<", text):
         raise SystemExit("FAIL: fork-release.yml must not combine a pipe with `python3 - <<'PY'` heredoc")
+    if "github.event_name" in text or "EVENT_NAME" in text:
+        raise SystemExit("FAIL: fork-release.yml must identify caller via github.workflow_ref, never github.event_name / EVENT_NAME")
     for required in (
         "workflow_dispatch:",
         "workflow_call:",
+        "github.workflow_ref == 'Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main' && 'refs/heads/feature/internationalization' || github.sha",
+        "WORKFLOW_REF: ${{ github.workflow_ref }}",
+        'case "${WORKFLOW_REF:-}" in',
+        '"Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main")',
+        '"Pietr/openu60/.github/workflows/fork-release.yml@refs/heads/feature/internationalization")',
         "refs/heads/feature/internationalization",
-        "Pietr/openu60/.github/workflows/dispatch-intl-release.yml",
         "CHECKED_OUT_SHA",
         "FEATURE_HEAD_SHA",
         "MAIN_HEAD_SHA",
@@ -523,8 +540,112 @@ def check_upstream_sha_selftest() -> None:
     print("[ota-sec] upstream tag & 40-char SHA self-test OK")
 
 
+def extract_workflow_caller_guard() -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    m = re.search(
+        r'(          if \[\[ "\$GH_REPO" != "Pietr/openu60" \]\]; then\n.*?          esac)',
+        text,
+        re.DOTALL,
+    )
+    if not m:
+        raise SystemExit("FAIL: could not extract caller/branch guard block from fork-release.yml")
+    return "set -euo pipefail\n" + textwrap.dedent(m.group(1)) + "\n"
+
+
+def check_workflow_caller_guard_selftest() -> None:
+    bash = find_bash()
+    if bash is None or shutil.which("git") is None:
+        print("[ota-sec] bash or git not found; skipping caller guard self-test")
+        return
+
+    guard_script = extract_workflow_caller_guard()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        remote = root / "remote.git"
+        work = root / "work"
+        remote.mkdir()
+        work.mkdir()
+        git_env = os.environ.copy()
+        git_env.update(
+            {
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+        )
+
+        def git(cwd: Path, *args: str) -> str:
+            return subprocess.run(
+                ["git", *args], cwd=cwd, env=git_env, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        git(remote, "init", "--bare")
+        git(work, "init", "-b", "main")
+        (work / "README.md").write_text("main\n", encoding="utf-8")
+        git(work, "add", "README.md")
+        git(work, "commit", "-m", "main commit")
+        main_sha = git(work, "rev-parse", "HEAD")
+
+        git(work, "checkout", "-b", "feature/internationalization")
+        (work / "intl.txt").write_text("intl\n", encoding="utf-8")
+        git(work, "add", "intl.txt")
+        git(work, "commit", "-m", "feature commit")
+        feature_sha = git(work, "rev-parse", "HEAD")
+
+        git(work, "remote", "add", "origin", str(remote))
+        git(work, "push", "origin", "main", "feature/internationalization")
+
+        def run_guard(checked_out_sha: str, workflow_ref: str, github_ref: str, event_name: str = "workflow_dispatch") -> subprocess.CompletedProcess[str]:
+            git(work, "checkout", "--detach", checked_out_sha)
+            env = git_env.copy()
+            env["GH_REPO"] = "Pietr/openu60"
+            env["EVENT_NAME"] = event_name
+            env["WORKFLOW_REF"] = workflow_ref
+            env["GITHUB_REF"] = github_ref
+            return subprocess.run(
+                [bash, "-c", guard_script],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+        dispatcher_ref = "Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main"
+        direct_feature_ref = "Pietr/openu60/.github/workflows/fork-release.yml@refs/heads/feature/internationalization"
+
+        # Scenario 1 (required acceptance): dispatcher on main triggers workflow_call where
+        # github.event_name remains workflow_dispatch and GITHUB_REF=refs/heads/main,
+        # while checkout resolves feature/internationalization HEAD.
+        ok_disp = run_guard(feature_sha, dispatcher_ref, "refs/heads/main", event_name="workflow_dispatch")
+        if ok_disp.returncode != 0:
+            raise SystemExit(f"FAIL: dispatcher scenario rejected unexpectedly:\n{ok_disp.stderr}")
+
+        # Scenario 2 (acceptance): direct dispatch on feature/internationalization.
+        ok_direct = run_guard(feature_sha, direct_feature_ref, "refs/heads/feature/internationalization")
+        if ok_direct.returncode != 0:
+            raise SystemExit(f"FAIL: direct feature/internationalization dispatch rejected:\n{ok_direct.stderr}")
+
+        # Scenarios that MUST fail closed:
+        rejected = [
+            ("dispatcher with wrong GITHUB_REF", feature_sha, dispatcher_ref, "refs/heads/other"),
+            ("dispatcher with main checkout SHA", main_sha, dispatcher_ref, "refs/heads/main"),
+            ("unknown caller workflow", feature_sha, "Pietr/openu60/.github/workflows/unknown.yml@refs/heads/main", "refs/heads/main"),
+            ("direct fork-release run from main", main_sha, "Pietr/openu60/.github/workflows/fork-release.yml@refs/heads/main", "refs/heads/main"),
+            ("direct fork-release spoofing GITHUB_REF on main SHA", main_sha, direct_feature_ref, "refs/heads/feature/internationalization"),
+        ]
+        for label, sha, wf_ref, gh_ref in rejected:
+            res = run_guard(sha, wf_ref, gh_ref)
+            if res.returncode == 0:
+                raise SystemExit(f"FAIL: guard accepted invalid case '{label}'")
+
+    print("[ota-sec] caller & branch guard live bash self-test OK (dispatcher+main ACCEPTED; spoofed/main/unknown REJECTED)")
+
+
 def main() -> int:
     check_workflow_policy()
+    check_workflow_caller_guard_selftest()
     check_dispatcher_on_main()
     check_build_rs_fail_closed()
     check_openssl_ed25519_flow()

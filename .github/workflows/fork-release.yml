@@ -78,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && 'refs/heads/feature/internationalization' || github.sha }}
+          ref: ${{ github.workflow_ref == 'Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main' && 'refs/heads/feature/internationalization' || github.sha }}
           fetch-depth: 0
 
       - name: Preflight — validate branch, signing keys, version, tag & monotonic build
@@ -88,7 +88,6 @@ jobs:
           UV: ${{ inputs.upstream_version }}
           REV: ${{ inputs.revision }}
           BN: ${{ inputs.build_number }}
-          EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           SIGNING_KEY: ${{ secrets.OPENU60_SIGNING_KEY }}
           FORK_PUBLIC_KEY: ${{ vars.OPENU60_FORK_PUBLIC_KEY }}
@@ -99,31 +98,37 @@ jobs:
             echo "ERROR: OTA release workflow may only run in Pietr/openu60 (got '${GH_REPO:-}')" >&2
             exit 1
           fi
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            if [[ "$GITHUB_REF" != "refs/heads/feature/internationalization" ]]; then
-              echo "ERROR: OTA release must run from feature/internationalization (got '${GITHUB_REF:-}')" >&2
-              exit 1
-            fi
-          elif [[ "$EVENT_NAME" == "workflow_call" ]]; then
-            case "${WORKFLOW_REF:-}" in
-              "Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main"|"Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/feature/internationalization")
-                ;;
-              *)
-                echo "ERROR: Untrusted workflow_call caller '${WORKFLOW_REF:-}'" >&2
+          case "${WORKFLOW_REF:-}" in
+            "Pietr/openu60/.github/workflows/dispatch-intl-release.yml@refs/heads/main")
+              if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+                echo "ERROR: Dispatcher on main must run with GITHUB_REF=refs/heads/main (got '${GITHUB_REF:-}')" >&2
                 exit 1
-                ;;
-            esac
-            CHECKED_OUT_SHA=$(git rev-parse HEAD)
-            FEATURE_HEAD_SHA=$(git ls-remote --heads origin refs/heads/feature/internationalization | awk '{print $1}')
-            MAIN_HEAD_SHA=$(git ls-remote --heads origin refs/heads/main | awk '{print $1}')
-            if [ -z "$FEATURE_HEAD_SHA" ] || [ "$CHECKED_OUT_SHA" != "$FEATURE_HEAD_SHA" ] || [ "$CHECKED_OUT_SHA" = "$MAIN_HEAD_SHA" ]; then
-              echo "ERROR: Checked out commit '${CHECKED_OUT_SHA}' does not match refs/heads/feature/internationalization ('${FEATURE_HEAD_SHA:-}') or matches main ('${MAIN_HEAD_SHA:-}')" >&2
+              fi
+              CHECKED_OUT_SHA=$(git rev-parse HEAD)
+              FEATURE_HEAD_SHA=$(git ls-remote --heads origin refs/heads/feature/internationalization | awk '{print $1}')
+              MAIN_HEAD_SHA=$(git ls-remote --heads origin refs/heads/main | awk '{print $1}')
+              if [ -z "$FEATURE_HEAD_SHA" ] || [ "$CHECKED_OUT_SHA" != "$FEATURE_HEAD_SHA" ] || [ "$CHECKED_OUT_SHA" = "$MAIN_HEAD_SHA" ]; then
+                echo "ERROR: Checked out commit '${CHECKED_OUT_SHA}' does not match refs/heads/feature/internationalization ('${FEATURE_HEAD_SHA:-}') or matches main ('${MAIN_HEAD_SHA:-}')" >&2
+                exit 1
+              fi
+              ;;
+            "Pietr/openu60/.github/workflows/fork-release.yml@refs/heads/feature/internationalization")
+              if [[ "${GITHUB_REF:-}" != "refs/heads/feature/internationalization" ]]; then
+                echo "ERROR: Direct fork-release run must have GITHUB_REF=refs/heads/feature/internationalization (got '${GITHUB_REF:-}')" >&2
+                exit 1
+              fi
+              CHECKED_OUT_SHA=$(git rev-parse HEAD)
+              MAIN_HEAD_SHA=$(git ls-remote --heads origin refs/heads/main | awk '{print $1}')
+              if [ -n "$MAIN_HEAD_SHA" ] && [ "$CHECKED_OUT_SHA" = "$MAIN_HEAD_SHA" ]; then
+                echo "ERROR: Refusing to release main commit '${CHECKED_OUT_SHA}'" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "ERROR: Untrusted workflow_ref '${WORKFLOW_REF:-}'" >&2
               exit 1
-            fi
-          else
-            echo "ERROR: Unsupported trigger event '${EVENT_NAME:-}'" >&2
-            exit 1
-          fi
+              ;;
+          esac
           if [ -z "${FORK_PUBLIC_KEY:-}" ] || ! echo "$FORK_PUBLIC_KEY" | grep -qE '^[0-9a-fA-F]{64}$'; then
             echo "ERROR: Repository variable OPENU60_FORK_PUBLIC_KEY must be set to a 64-char hex Ed25519 public key." >&2
             exit 1
