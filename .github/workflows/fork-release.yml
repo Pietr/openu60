@@ -162,8 +162,54 @@ jobs:
           print(f"Preflight OK: {cand_ver} build {bn} (previous max build={max_build}, ver={max_ver})")
           PY
 
+          UPSTREAM_URL="https://github.com/Yakultt-t/openu60.git"
+          UPSTREAM_TAG="installer-v${UV}"
+          if ! git fetch --no-tags "$UPSTREAM_URL" \
+            "+refs/tags/${UPSTREAM_TAG}:refs/upstream-check/tag" \
+            "+refs/heads/main:refs/upstream-check/main"; then
+            echo "ERROR: Failed to fetch ${UPSTREAM_TAG} or main from ${UPSTREAM_URL}." >&2
+            exit 1
+          fi
+          if ! UPSTREAM_SHA=$(git rev-parse --verify "refs/upstream-check/tag^{commit}" 2>/dev/null); then
+            echo "ERROR: Could not resolve 40-char commit SHA for upstream tag ${UPSTREAM_TAG}." >&2
+            exit 1
+          fi
+          if ! echo "$UPSTREAM_SHA" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "ERROR: Could not resolve 40-char commit SHA for upstream tag ${UPSTREAM_TAG}." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$UPSTREAM_SHA" "refs/upstream-check/main"; then
+            echo "ERROR: Upstream tag ${UPSTREAM_TAG} (${UPSTREAM_SHA}) is not in upstream/main history." >&2
+            exit 1
+          fi
+          CARGO_TOML_VERSION=$(git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" | python3 - <<'PY'
+          import re, sys
+          text = sys.stdin.read()
+          try:
+              import tomllib
+              print(tomllib.loads(text)["package"]["version"])
+          except ModuleNotFoundError:
+              in_pkg = False
+              for line in text.splitlines():
+                  s = line.strip()
+                  if s.startswith("["):
+                      in_pkg = (s == "[package]")
+                  elif in_pkg:
+                      m = re.match(r'^version\s*=\s*"([^"]+)"', s)
+                      if m:
+                          print(m.group(1))
+                          sys.exit(0)
+              sys.exit(1)
+          PY
+          )
+          if [ "$CARGO_TOML_VERSION" != "$UV" ]; then
+            echo "ERROR: desktop/openu60-installer/Cargo.toml version at ${UPSTREAM_TAG} is '${CARGO_TOML_VERSION}', expected '${UV}'." >&2
+            exit 1
+          fi
+          git update-ref -d refs/upstream-check/tag >/dev/null 2>&1 || true
+          git update-ref -d refs/upstream-check/main >/dev/null 2>&1 || true
+
           SOURCE_SHA=$(git rev-parse HEAD)
-          UPSTREAM_SHA=$(git rev-parse --short origin/sync/upstream-main 2>/dev/null || git rev-parse --short sync/upstream-main 2>/dev/null || git rev-parse --short HEAD)
           BUILD_DATE=$(date -u +"%Y-%m-%d")
           echo "fork_version=$FORK_VER" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"

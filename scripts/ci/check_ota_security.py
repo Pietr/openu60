@@ -40,8 +40,7 @@ def find_openssl() -> str | None:
     return None
 
 
-def check_workflow_policy() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
+def validate_workflow_text(text: str) -> None:
     if re.search(r"^\s*ref:\s*main\s*$", text, re.MULTILINE):
         raise SystemExit("FAIL: fork-release.yml must not hardcode `ref: main`")
     if "source_sha" not in text or "target_commitish:" not in text:
@@ -54,8 +53,17 @@ def check_workflow_policy() -> None:
         raise SystemExit("FAIL: fork-release.yml must explicitly set draft: false and prerelease: false")
     if 'if [ -n "${SIGNING_KEY' in text or "optional signature" in text.lower():
         raise SystemExit("FAIL: fork-release.yml must not allow optional/unsigned manifests")
+    if re.search(r"UPSTREAM_SHA=.*(?:HEAD|--short|sync/upstream-main|\|\|)", text):
+        raise SystemExit("FAIL: fork-release.yml must not fall back to HEAD, --short, or sync/upstream-main for UPSTREAM_SHA")
     for required in (
         "refs/heads/feature/internationalization",
+        "https://github.com/Yakultt-t/openu60.git",
+        'UPSTREAM_TAG="installer-v${UV}"',
+        "refs/tags/${UPSTREAM_TAG}:refs/upstream-check/tag",
+        "refs/heads/main:refs/upstream-check/main",
+        "refs/upstream-check/tag^{commit}",
+        "git merge-base --is-ancestor",
+        "desktop/openu60-installer/Cargo.toml",
         "secrets.OPENU60_SIGNING_KEY",
         "vars.OPENU60_FORK_PUBLIC_KEY",
         "openssl pkeyutl -sign",
@@ -63,7 +71,35 @@ def check_workflow_policy() -> None:
     ):
         if required not in text:
             raise SystemExit(f"FAIL: fork-release.yml missing mandatory check: {required}")
-    print("[ota-sec] workflow policy OK")
+
+
+def check_workflow_policy() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    validate_workflow_text(text)
+
+    # Regression self-test: ensure fallback to HEAD and missing tag fetch are caught.
+    for label, mutated in (
+        (
+            "HEAD fallback",
+            re.sub(
+                r"UPSTREAM_SHA=.*",
+                "UPSTREAM_SHA=$(git rev-parse --short origin/sync/upstream-main || git rev-parse --short HEAD)",
+                text,
+            ),
+        ),
+        (
+            "missing upstream tag fetch",
+            text.replace("https://github.com/Yakultt-t/openu60.git", "https://example.invalid/repo.git"),
+        ),
+    ):
+        try:
+            validate_workflow_text(mutated)
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"FAIL: workflow validator failed to detect {label}")
+
+    print("[ota-sec] workflow policy OK (including HEAD-fallback & tag-fetch regression checks)")
 
 
 def check_build_rs_fail_closed() -> None:
@@ -237,10 +273,132 @@ def check_openssl_ed25519_flow() -> None:
     print("[ota-sec] OpenSSL Ed25519 self-test OK (valid passes; tampered, mismatched & invalid rejected)")
 
 
+def resolve_and_verify_upstream(repo_dir: Path, upstream_url: str, uv: str) -> str:
+    tag = f"installer-v{uv}"
+    subprocess.run(
+        [
+            "git",
+            "fetch",
+            "--no-tags",
+            upstream_url,
+            f"+refs/tags/{tag}:refs/upstream-check/tag",
+            "+refs/heads/main:refs/upstream-check/main",
+        ],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    sha = subprocess.run(
+        ["git", "rev-parse", "--verify", "refs/upstream-check/tag^{commit}"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not re.match(r"^[0-9a-f]{40}$", sha):
+        raise RuntimeError(f"bad 40-char SHA: {sha!r}")
+    subprocess.run(
+        ["git", "merge-base", "--is-ancestor", sha, "refs/upstream-check/main"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
+    cargo_toml = subprocess.run(
+        ["git", "show", f"{sha}:desktop/openu60-installer/Cargo.toml"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml, re.MULTILINE)
+    if not m or m.group(1) != uv:
+        raise RuntimeError(f"Cargo.toml version mismatch: {m.group(1) if m else None!r} != {uv!r}")
+    return sha
+
+
+def check_upstream_sha_selftest() -> None:
+    if shutil.which("git") is None:
+        print("[ota-sec] git not found; skipping upstream SHA resolution self-test")
+        return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        upstream = root / "upstream"
+        downstream = root / "fork"
+        upstream.mkdir()
+        downstream.mkdir()
+        env = os.environ.copy()
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+        )
+
+        def git(cwd: Path, *args: str) -> str:
+            return subprocess.run(
+                ["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        git(upstream, "init", "-b", "main")
+        (upstream / "desktop" / "openu60-installer").mkdir(parents=True)
+        (upstream / "desktop" / "openu60-installer" / "Cargo.toml").write_text(
+            '[package]\nname = "openu60-installer"\nversion = "0.2.18"\n', encoding="utf-8"
+        )
+        git(upstream, "add", ".")
+        git(upstream, "commit", "-m", "release 0.2.18")
+        sha_0_2_18 = git(upstream, "rev-parse", "HEAD")
+        git(upstream, "tag", "installer-v0.2.18")
+
+        # Advance main past the tag to prove full-history ancestor check still finds 0.2.18.
+        (upstream / "README.md").write_text("later commit on main\n", encoding="utf-8")
+        git(upstream, "add", "README.md")
+        git(upstream, "commit", "-m", "later commit")
+
+        # Side branch tag outside main history must be rejected.
+        git(upstream, "checkout", "--orphan", "side")
+        (upstream / "desktop" / "openu60-installer" / "Cargo.toml").write_text(
+            '[package]\nname = "openu60-installer"\nversion = "0.9.9"\n', encoding="utf-8"
+        )
+        git(upstream, "add", ".")
+        git(upstream, "commit", "-m", "side commit")
+        git(upstream, "tag", "installer-v0.9.9")
+
+        # Mismatched Cargo.toml version on main must be rejected.
+        git(upstream, "checkout", "main")
+        (upstream / "desktop" / "openu60-installer" / "Cargo.toml").write_text(
+            '[package]\nname = "openu60-installer"\nversion = "0.2.17"\n', encoding="utf-8"
+        )
+        git(upstream, "add", ".")
+        git(upstream, "commit", "-m", "wrong cargo version")
+        git(upstream, "tag", "installer-v0.2.99")
+
+        git(downstream, "init", "-b", "feature/internationalization")
+
+        # 1. Valid tag in upstream/main resolves full 40-char SHA matching 0.2.18.
+        resolved = resolve_and_verify_upstream(downstream, str(upstream), "0.2.18")
+        assert resolved == sha_0_2_18 and len(resolved) == 40
+
+        # 2. Missing tag, tag outside main history, and Cargo.toml mismatch all fail closed.
+        for bad_uv in ("0.2.19", "0.9.9", "0.2.99"):
+            try:
+                resolve_and_verify_upstream(downstream, str(upstream), bad_uv)
+            except (subprocess.CalledProcessError, RuntimeError):
+                pass
+            else:
+                raise SystemExit(f"FAIL: upstream verifier accepted invalid version {bad_uv}")
+
+    print("[ota-sec] upstream tag & 40-char SHA self-test OK")
+
+
 def main() -> int:
     check_workflow_policy()
     check_build_rs_fail_closed()
     check_openssl_ed25519_flow()
+    check_upstream_sha_selftest()
     print("\n[ota-sec] OK: all OTA fail-closed security checks passed.")
     return 0
 
