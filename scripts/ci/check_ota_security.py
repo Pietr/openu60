@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,6 +56,8 @@ def validate_workflow_text(text: str) -> None:
         raise SystemExit("FAIL: fork-release.yml must not allow optional/unsigned manifests")
     if re.search(r"UPSTREAM_SHA=.*(?:HEAD|--short|sync/upstream-main|\|\|)", text):
         raise SystemExit("FAIL: fork-release.yml must not fall back to HEAD, --short, or sync/upstream-main for UPSTREAM_SHA")
+    if re.search(r"\|\s*python3\s+-\s*<<", text):
+        raise SystemExit("FAIL: fork-release.yml must not combine a pipe with `python3 - <<'PY'` heredoc")
     for required in (
         "refs/heads/feature/internationalization",
         "https://github.com/Yakultt-t/openu60.git",
@@ -63,7 +66,11 @@ def validate_workflow_text(text: str) -> None:
         "refs/heads/main:refs/upstream-check/main",
         "refs/upstream-check/tag^{commit}",
         "git merge-base --is-ancestor",
-        "desktop/openu60-installer/Cargo.toml",
+        'git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" > "$RUNNER_TEMP/upstream-Cargo.toml"',
+        'python3 - "$RUNNER_TEMP/upstream-Cargo.toml" <<\'PY\'',
+        'with open(sys.argv[1], "rb") as f:',
+        "tomllib.load(f)",
+        "${RUNNER_TEMP:-/tmp}/upstream-Cargo.toml",
         "secrets.OPENU60_SIGNING_KEY",
         "vars.OPENU60_FORK_PUBLIC_KEY",
         "openssl pkeyutl -sign",
@@ -73,11 +80,23 @@ def validate_workflow_text(text: str) -> None:
             raise SystemExit(f"FAIL: fork-release.yml missing mandatory check: {required}")
 
 
+def extract_workflow_cargo_parser() -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    m = re.search(
+        r'python3\s+-\s+"\$RUNNER_TEMP/upstream-Cargo\.toml"\s+<<\'PY\'\n(.*?)\n\s*PY\n',
+        text,
+        re.DOTALL,
+    )
+    if not m:
+        raise SystemExit("FAIL: could not extract Cargo.toml parser from fork-release.yml")
+    return textwrap.dedent(m.group(1)) + "\n"
+
+
 def check_workflow_policy() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     validate_workflow_text(text)
 
-    # Regression self-test: ensure fallback to HEAD and missing tag fetch are caught.
+    # Regression self-test: ensure fallback to HEAD, pipe+heredoc, and missing tag fetch are caught.
     for label, mutated in (
         (
             "HEAD fallback",
@@ -91,6 +110,13 @@ def check_workflow_policy() -> None:
             "missing upstream tag fetch",
             text.replace("https://github.com/Yakultt-t/openu60.git", "https://example.invalid/repo.git"),
         ),
+        (
+            "git show pipe + python3 heredoc",
+            text.replace(
+                'python3 - "$RUNNER_TEMP/upstream-Cargo.toml" <<\'PY\'',
+                'git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" | python3 - <<\'PY\'',
+            ),
+        ),
     ):
         try:
             validate_workflow_text(mutated)
@@ -99,7 +125,7 @@ def check_workflow_policy() -> None:
         else:
             raise SystemExit(f"FAIL: workflow validator failed to detect {label}")
 
-    print("[ota-sec] workflow policy OK (including HEAD-fallback & tag-fetch regression checks)")
+    print("[ota-sec] workflow policy OK (including HEAD-fallback, pipe+heredoc & tag-fetch regression checks)")
 
 
 def check_build_rs_fail_closed() -> None:
@@ -304,16 +330,25 @@ def resolve_and_verify_upstream(repo_dir: Path, upstream_url: str, uv: str) -> s
         check=True,
         capture_output=True,
     )
-    cargo_toml = subprocess.run(
+    cargo_bytes = subprocess.run(
         ["git", "show", f"{sha}:desktop/openu60-installer/Cargo.toml"],
         cwd=repo_dir,
         check=True,
         capture_output=True,
-        text=True,
     ).stdout
-    m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml, re.MULTILINE)
-    if not m or m.group(1) != uv:
-        raise RuntimeError(f"Cargo.toml version mismatch: {m.group(1) if m else None!r} != {uv!r}")
+    tmp_cargo = repo_dir / "upstream-Cargo.toml"
+    tmp_cargo.write_bytes(cargo_bytes)
+    parser_code = extract_workflow_cargo_parser()
+    parsed_ver = subprocess.run(
+        [sys.executable, "-", str(tmp_cargo)],
+        input=parser_code,
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if parsed_ver != uv:
+        raise RuntimeError(f"Cargo.toml version mismatch: {parsed_ver!r} != {uv!r}")
     return sha
 
 

@@ -77,7 +77,7 @@ jobs:
 
           KEY_PEM=$(mktemp)
           PUB_DER=$(mktemp)
-          trap 'rm -f "$KEY_PEM" "$PUB_DER"' EXIT
+          trap 'rm -f "$KEY_PEM" "$PUB_DER" "${RUNNER_TEMP:-/tmp}/upstream-Cargo.toml"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$KEY_PEM"
           if ! openssl pkey -in "$KEY_PEM" -pubout -outform DER -out "$PUB_DER" 2>/dev/null; then
             echo "ERROR: OPENU60_SIGNING_KEY is not a valid Ed25519 private key PEM." >&2
@@ -182,28 +182,19 @@ jobs:
             echo "ERROR: Upstream tag ${UPSTREAM_TAG} (${UPSTREAM_SHA}) is not in upstream/main history." >&2
             exit 1
           fi
-          CARGO_TOML_VERSION=$(git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" | python3 - <<'PY'
-          import re, sys
-          text = sys.stdin.read()
-          try:
-              import tomllib
-              print(tomllib.loads(text)["package"]["version"])
-          except ModuleNotFoundError:
-              in_pkg = False
-              for line in text.splitlines():
-                  s = line.strip()
-                  if s.startswith("["):
-                      in_pkg = (s == "[package]")
-                  elif in_pkg:
-                      m = re.match(r'^version\s*=\s*"([^"]+)"', s)
-                      if m:
-                          print(m.group(1))
-                          sys.exit(0)
-              sys.exit(1)
+          if ! git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" > "$RUNNER_TEMP/upstream-Cargo.toml"; then
+            echo "ERROR: Could not read desktop/openu60-installer/Cargo.toml at ${UPSTREAM_SHA}." >&2
+            exit 1
+          fi
+          CARGO_TOML_VERSION=$(python3 - "$RUNNER_TEMP/upstream-Cargo.toml" <<'PY'
+          import sys, tomllib
+          with open(sys.argv[1], "rb") as f:
+              data = tomllib.load(f)
+          print(data["package"]["version"])
           PY
           )
-          if [ "$CARGO_TOML_VERSION" != "$UV" ]; then
-            echo "ERROR: desktop/openu60-installer/Cargo.toml version at ${UPSTREAM_TAG} is '${CARGO_TOML_VERSION}', expected '${UV}'." >&2
+          if [ -z "${CARGO_TOML_VERSION:-}" ] || [ "$CARGO_TOML_VERSION" != "$UV" ]; then
+            echo "ERROR: desktop/openu60-installer/Cargo.toml version at ${UPSTREAM_TAG} is '${CARGO_TOML_VERSION:-}', expected '${UV}'." >&2
             exit 1
           fi
           git update-ref -d refs/upstream-check/tag >/dev/null 2>&1 || true
