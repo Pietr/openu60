@@ -59,7 +59,13 @@ def validate_workflow_text(text: str) -> None:
     if re.search(r"\|\s*python3\s+-\s*<<", text):
         raise SystemExit("FAIL: fork-release.yml must not combine a pipe with `python3 - <<'PY'` heredoc")
     for required in (
+        "workflow_dispatch:",
+        "workflow_call:",
         "refs/heads/feature/internationalization",
+        "Pietr/openu60/.github/workflows/dispatch-intl-release.yml",
+        "CHECKED_OUT_SHA",
+        "FEATURE_HEAD_SHA",
+        "MAIN_HEAD_SHA",
         "https://github.com/Yakultt-t/openu60.git",
         'UPSTREAM_TAG="installer-v${UV}"',
         "refs/tags/${UPSTREAM_TAG}:refs/upstream-check/tag",
@@ -78,6 +84,28 @@ def validate_workflow_text(text: str) -> None:
     ):
         if required not in text:
             raise SystemExit(f"FAIL: fork-release.yml missing mandatory check: {required}")
+
+    for inp in ("upstream_version", "revision", "build_number", "notes_en", "notes_pl", "notes_zh"):
+        # Must appear in both workflow_dispatch and workflow_call blocks.
+        if text.count(f"      {inp}:") < 2:
+            raise SystemExit(f"FAIL: fork-release.yml must declare input '{inp}' in both workflow_dispatch and workflow_call")
+
+
+def validate_dispatcher_text(text: str) -> None:
+    expected_uses = "Pietr/openu60/.github/workflows/fork-release.yml@feature/internationalization"
+    if expected_uses not in text:
+        raise SystemExit(f"FAIL: dispatcher must call {expected_uses}")
+    if "workflow_dispatch:" not in text:
+        raise SystemExit("FAIL: dispatcher must define workflow_dispatch")
+    if "secrets: inherit" not in text:
+        raise SystemExit("FAIL: dispatcher must set `secrets: inherit`")
+    if "contents: write" not in text:
+        raise SystemExit("FAIL: dispatcher must request `contents: write` permission")
+    for inp in ("upstream_version", "revision", "build_number", "notes_en", "notes_pl", "notes_zh"):
+        if f"{inp}:" not in text or f"${{{{ inputs.{inp} }}}}" not in text:
+            raise SystemExit(f"FAIL: dispatcher missing input or forwarding for '{inp}'")
+    if "openssl " in text or "cargo " in text or "fork-manifest.json" in text:
+        raise SystemExit("FAIL: dispatcher on main must stay minimal and must not duplicate release logic")
 
 
 def extract_workflow_cargo_parser() -> str:
@@ -117,6 +145,10 @@ def check_workflow_policy() -> None:
                 'git show "${UPSTREAM_SHA}:desktop/openu60-installer/Cargo.toml" | python3 - <<\'PY\'',
             ),
         ),
+        (
+            "weakened branch guard",
+            text.replace("refs/heads/feature/internationalization", "refs/heads/main"),
+        ),
     ):
         try:
             validate_workflow_text(mutated)
@@ -125,7 +157,69 @@ def check_workflow_policy() -> None:
         else:
             raise SystemExit(f"FAIL: workflow validator failed to detect {label}")
 
-    print("[ota-sec] workflow policy OK (including HEAD-fallback, pipe+heredoc & tag-fetch regression checks)")
+    print("[ota-sec] workflow policy OK (including HEAD-fallback, pipe+heredoc, branch-guard & tag-fetch regression checks)")
+
+
+def check_dispatcher_on_main() -> None:
+    if shutil.which("git") is None:
+        return
+    ref_found = None
+    for ref in ("main", "origin/main"):
+        probe = subprocess.run(
+            ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode == 0:
+            ref_found = ref
+            break
+    if ref_found is None:
+        print("[ota-sec] main ref not fetched (shallow checkout); skipping git main dispatcher check")
+        return
+
+    blob = subprocess.run(
+        ["git", "show", f"{ref_found}:.github/workflows/dispatch-intl-release.yml"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if blob.returncode != 0:
+        raise SystemExit(f"FAIL: .github/workflows/dispatch-intl-release.yml missing on {ref_found}")
+    dispatcher_text = blob.stdout
+    validate_dispatcher_text(dispatcher_text)
+
+    upstream_probe = subprocess.run(
+        ["git", "rev-parse", "--verify", "sync/upstream-main^{commit}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if upstream_probe.returncode == 0:
+        changed = subprocess.run(
+            ["git", "diff", "--name-only", "sync/upstream-main", ref_found],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        if changed != [".github/workflows/dispatch-intl-release.yml"]:
+            raise SystemExit(f"FAIL: {ref_found} has unexpected changes relative to upstream: {changed}")
+
+    for label, mutated in (
+        ("missing secrets: inherit", dispatcher_text.replace("secrets: inherit", "")),
+        ("wrong reusable ref", dispatcher_text.replace("@feature/internationalization", "@main")),
+        ("missing input forwarding", dispatcher_text.replace("${{ inputs.build_number }}", "'1'")),
+    ):
+        try:
+            validate_dispatcher_text(mutated)
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"FAIL: dispatcher validator failed to detect {label}")
+
+    print(f"[ota-sec] dispatcher on {ref_found} OK (inputs, secrets: inherit, @feature/internationalization, minimal diff)")
 
 
 def check_build_rs_fail_closed() -> None:
@@ -431,6 +525,7 @@ def check_upstream_sha_selftest() -> None:
 
 def main() -> int:
     check_workflow_policy()
+    check_dispatcher_on_main()
     check_build_rs_fail_closed()
     check_openssl_ed25519_flow()
     check_upstream_sha_selftest()
