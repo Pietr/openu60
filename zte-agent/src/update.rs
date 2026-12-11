@@ -188,12 +188,16 @@ pub fn is_valid_pub_key_hex(key: Option<&str>) -> bool {
         .is_some_and(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-pub fn supported() -> bool {
-    match CHANNEL {
-        "intl" => is_valid_pub_key_hex(FORK_PUBLIC_KEY_HEX),
+pub fn supported_for(channel: &str, key: Option<&str>) -> bool {
+    match channel {
+        "intl" => is_valid_pub_key_hex(key),
         "public" | "relay" => true,
         _ => false,
     }
+}
+
+pub fn supported() -> bool {
+    supported_for(CHANNEL, FORK_PUBLIC_KEY_HEX)
 }
 
 fn http(connect: Duration, whole: Duration) -> ureq::Agent {
@@ -1019,53 +1023,84 @@ mod tests {
     }
 
     #[test]
-    fn intl_manifest_fails_closed_when_key_or_signature_missing_or_wrong() {
-        use ring::signature::{Ed25519KeyPair, KeyPair};
+    fn intl_build_without_public_key_is_rejected() {
         let (_kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
+        assert!(!supported_for("intl", None));
+        assert!(!supported_for("intl", Some("")));
+        assert!(!supported_for("intl", Some("deadbeef")));
+        assert!(!supported_for("intl", Some(&"g".repeat(64))));
+        assert!(supported_for("intl", Some(&pub_hex)));
 
-        // Missing or malformed compile-time public key MUST refuse OTA.
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", None).is_err());
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some("")).is_err());
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some("deadbeef")).is_err());
+    }
 
-        // Missing or empty .sig MUST refuse OTA.
+    #[test]
+    fn intl_manifest_rejects_missing_signature() {
+        let (_kp, pub_hex, prefix, body, _sig_b64, sums) = test_fork_fixture();
         assert!(validate_and_decode_fork_manifest(&body, None, Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
-        assert!(validate_and_decode_fork_manifest(&body, Some(b"   "), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        assert!(validate_and_decode_fork_manifest(&body, Some(b""), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        assert!(validate_and_decode_fork_manifest(&body, Some(b"   \n"), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+    }
 
-        // Wrong signing key or corrupted signature MUST refuse OTA.
+    #[test]
+    fn intl_manifest_rejects_invalid_signature() {
+        let (_kp, pub_hex, prefix, body, _sig_b64, sums) = test_fork_fixture();
+        assert!(validate_and_decode_fork_manifest(&body, Some(b"not-valid-base64!"), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        let short_sig = base64::engine::general_purpose::STANDARD.encode([0u8; 32]);
+        assert!(validate_and_decode_fork_manifest(&body, Some(short_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        let zero_sig = base64::engine::general_purpose::STANDARD.encode([0u8; 64]);
+        assert!(validate_and_decode_fork_manifest(&body, Some(zero_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+    }
+
+    #[test]
+    fn intl_manifest_rejects_mismatched_keypair() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let (_kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
         let other = Ed25519KeyPair::from_seed_unchecked(&[0x99u8; 32]).unwrap();
         let wrong_sig = base64::engine::general_purpose::STANDARD.encode(other.sign(&body).as_ref());
-        assert!(validate_and_decode_fork_manifest(&body, Some(wrong_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
         let other_pub = hex::encode(other.public_key().as_ref());
+
+        // Signed with another keypair, verified against trusted key -> rejected.
+        assert!(validate_and_decode_fork_manifest(&body, Some(wrong_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+        // Signed with trusted keypair, verified against another public key -> rejected.
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&other_pub)).is_err());
     }
 
     #[test]
-    fn intl_manifest_rejects_tampered_bytes_checksum_or_metadata_mismatch() {
+    fn intl_manifest_rejects_tampered_manifest_after_signing() {
+        let (_kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
+        let orig = String::from_utf8(body).unwrap();
+        let tampered_size = orig.replacen("123456", "123457", 1).into_bytes();
+        assert!(validate_and_decode_fork_manifest(&tampered_size, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+
+        let tampered_sha = orig.replacen(&"a".repeat(64), &"f".repeat(64), 1).into_bytes();
+        assert!(validate_and_decode_fork_manifest(&tampered_sha, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
+    }
+
+    #[test]
+    fn intl_manifest_rejects_checksum_or_metadata_mismatch() {
         use ring::signature::KeyPair;
-        let (kp, pub_hex, prefix, mut body, sig_b64, sums) = test_fork_fixture();
-
-        // 1) Any modification to manifest bytes invalidates the signature.
+        let (kp, pub_hex, prefix, body, sig_b64, sums) = test_fork_fixture();
         let orig = String::from_utf8(body.clone()).unwrap();
-        let tampered = orig.replacen("123456", "123457", 1).into_bytes();
-        assert!(validate_and_decode_fork_manifest(&tampered, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
 
-        // 2) Missing or incomplete SHA256SUMS fails closed even with a valid signature.
+        // Missing, incomplete, or mismatched SHA256SUMS fails closed even with a valid signature.
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), None, "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
         let partial_sums = format!("{}  zte-agent-intl-b1\n", "a".repeat(64));
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&partial_sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
         let mismatched_sums = sums.replace(&"b".repeat(64), &"c".repeat(64));
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&mismatched_sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&pub_hex)).is_err());
 
-        // 3) Tag/version mismatch fails closed (prevents downgrade replay across release tags).
+        // Tag/version mismatch fails closed (prevents downgrade replay across release tags).
         assert!(validate_and_decode_fork_manifest(&body, Some(sig_b64.as_bytes()), Some(&sums), "intl-v0.2.23-r1", &prefix, "intl", Some(&pub_hex)).is_err());
 
-        // 4) Non-fork or upstream URL fails closed even if signed.
-        body = orig
+        // Non-fork or upstream URL fails closed even if signed.
+        let upstream_body = orig
             .replace("https://github.com/Pietr/openu60/releases/download/intl-v0.2.22-r1/", "https://github.com/Yakultt-t/openu60/releases/download/router-update/")
             .into_bytes();
-        let re_sig = base64::engine::general_purpose::STANDARD.encode(kp.sign(&body).as_ref());
-        assert!(validate_and_decode_fork_manifest(&body, Some(re_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&hex::encode(kp.public_key().as_ref()))).is_err());
+        let re_sig = base64::engine::general_purpose::STANDARD.encode(kp.sign(&upstream_body).as_ref());
+        assert!(validate_and_decode_fork_manifest(&upstream_body, Some(re_sig.as_bytes()), Some(&sums), "intl-v0.2.22-r1", &prefix, "intl", Some(&hex::encode(kp.public_key().as_ref()))).is_err());
     }
 
     #[test]

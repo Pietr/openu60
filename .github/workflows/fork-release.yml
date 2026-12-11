@@ -200,6 +200,17 @@ jobs:
       - name: Run workspace unit tests before building release
         run: cargo test --workspace --locked
 
+      - name: Verify OTA fail-closed security invariants & intl update tests
+        env:
+          OPENU60_CHANNEL: intl
+          OPENU60_VERSION: ${{ steps.meta.outputs.fork_version }}
+          OPENU60_BUILD: ${{ inputs.build_number }}
+          OPENU60_FORK_REPO: ${{ github.repository }}
+          OPENU60_FORK_PUBLIC_KEY: ${{ vars.OPENU60_FORK_PUBLIC_KEY }}
+        run: |
+          cargo test -p zte-agent --locked --bin zte-agent update::tests
+          python3 scripts/ci/check_ota_security.py
+
       - name: Build router binaries (aarch64-unknown-linux-musl)
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc

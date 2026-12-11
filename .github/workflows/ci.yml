@@ -16,6 +16,9 @@ jobs:
       - name: Validate i18n bundles
         run: python3 scripts/ci/check_i18n.py
 
+      - name: Validate OTA workflow & fail-closed build security
+        run: python3 scripts/ci/check_ota_security.py
+
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
