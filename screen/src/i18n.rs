@@ -215,19 +215,24 @@ mod tests {
         assert_eq!(tr(Lang::PlPl, "charge.title"), "Ładowanie");
         assert_eq!(tr(Lang::PlPl, "pair.title"), "Połączenie i parowanie");
         assert_eq!(tr(Lang::PlPl, "time.src_network"), "Sieć komórkowa");
+        assert_eq!(tr(Lang::PlPl, "cover.swipe_up"), "Przesuń w górę");
+        assert_eq!(tr(Lang::PlPl, "network.no_devices"), "Brak urządzeń");
         assert_ne!(
             tr(Lang::PlPl, "power.reboot"),
             tr(Lang::EnUs, "power.reboot")
         );
 
-        assert!(tr(Lang::PlPl, "common.connecting").contains('ą'));
-        assert!(tr(Lang::PlPl, "time.src_network").contains('ć'));
-        assert!(tr(Lang::PlPl, "settings.language").contains('ę'));
-        assert!(tr(Lang::PlPl, "power.shutdown").contains('ł'));
-        assert!(tr(Lang::PlPl, "pair.title").contains('ń'));
-        assert!(tr(Lang::PlPl, "exit.stock").contains('ó'));
-        assert!(tr(Lang::PlPl, "sms.title").contains('ś'));
-        assert!(tr(Lang::PlPl, "lang.setup.confirm").contains('ź'));
+        let all_pl: String = EN_MAP
+            .keys()
+            .map(|k| tr(Lang::PlPl, k))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for ch in ['ą', 'ć', 'ę', 'ł', 'ń', 'ó', 'ś', 'ź', 'ż'] {
+            assert!(
+                all_pl.contains(ch),
+                "pl-PL catalog missing Polish diacritic '{ch}'"
+            );
+        }
     }
 
     #[test]
