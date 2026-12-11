@@ -55,6 +55,7 @@ def check_workflow_policy() -> None:
     if 'if [ -n "${SIGNING_KEY' in text or "optional signature" in text.lower():
         raise SystemExit("FAIL: fork-release.yml must not allow optional/unsigned manifests")
     for required in (
+        "refs/heads/feature/internationalization",
         "secrets.OPENU60_SIGNING_KEY",
         "vars.OPENU60_FORK_PUBLIC_KEY",
         "openssl pkeyutl -sign",

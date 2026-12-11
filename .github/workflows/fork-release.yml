@@ -50,8 +50,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Preflight — validate signing keys, version, tag & monotonic build
+      - name: Preflight — validate branch, signing keys, version, tag & monotonic build
         id: meta
+        shell: bash
         env:
           UV: ${{ inputs.upstream_version }}
           REV: ${{ inputs.revision }}
@@ -61,6 +62,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if [[ "$GITHUB_REF" != "refs/heads/feature/internationalization" ]]; then
+            echo "ERROR: OTA release must run from feature/internationalization (got '${GITHUB_REF:-}')" >&2
+            exit 1
+          fi
           if [ -z "${FORK_PUBLIC_KEY:-}" ] || ! echo "$FORK_PUBLIC_KEY" | grep -qE '^[0-9a-fA-F]{64}$'; then
             echo "ERROR: Repository variable OPENU60_FORK_PUBLIC_KEY must be set to a 64-char hex Ed25519 public key." >&2
             exit 1
