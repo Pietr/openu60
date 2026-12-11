@@ -172,12 +172,16 @@ pub fn t(key: &str) -> String {
     lookup(current(), key)
 }
 
-pub fn tr(key: &str, vars: &[(&str, &str)]) -> String {
-    let mut s = t(key);
+pub fn tr_for(lang: Lang, key: &str, vars: &[(&str, &str)]) -> String {
+    let mut s = lookup(lang, key);
     for (k, v) in vars {
         s = s.replace(&format!("{{{k}}}"), v);
     }
     s
+}
+
+pub fn tr(key: &str, vars: &[(&str, &str)]) -> String {
+    tr_for(current(), key, vars)
 }
 
 #[cfg(test)]
@@ -198,13 +202,34 @@ mod tests {
 
     #[test]
     fn polish_and_chinese_scripts_preserved() {
-        let pl = lookup(Lang::PlPl, "menu.3");
-        assert!(
-            pl.contains('ł') && pl.contains('ę') && pl.contains('ć'),
-            "{pl}"
+        assert_eq!(
+            lookup(Lang::PlPl, "menu.3"),
+            "  3. Wykonaj pełną kopię pamięci eMMC (~7.6 GB, ~30 min, opcjonalnie)"
         );
-        let zh = lookup(Lang::ZhCn, "lang.name");
-        assert_eq!(zh, "简体中文");
+        assert_eq!(lookup(Lang::PlPl, "menu.0"), "  0. Wyjście");
+        assert_eq!(
+            lookup(Lang::PlPl, "menu.8"),
+            "  8. Odblokowanie połączeń głosowych dla wersji CN (eksperymentalne)"
+        );
+
+        let all_pl: String = catalogs()
+            .pl
+            .values()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        for ch in ['ą', 'ć', 'ę', 'ł', 'ń', 'ó', 'ś', 'ź', 'ż'] {
+            assert!(
+                all_pl.contains(ch),
+                "pl-PL installer catalog missing Polish diacritic '{ch}'"
+            );
+        }
+
+        assert_eq!(lookup(Lang::ZhCn, "lang.name"), "简体中文");
+        assert_eq!(
+            lookup(Lang::ZhCn, "menu.3"),
+            "  3. 完整备份整块存储（约 7.6 GB，要半小时左右，可跳过）"
+        );
     }
 
     #[test]

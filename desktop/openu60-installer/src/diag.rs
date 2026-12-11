@@ -28,10 +28,10 @@ fn json_in(part: &str) -> Option<Value> {
     serde_json::from_str(part.get(start..=end)?).ok()
 }
 
-fn text_or_number(v: &Value) -> String {
+fn text_or_number(lang: i18n::Lang, v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Null => i18n::t("diag.null"),
+        Value::Null => i18n::lookup(lang, "diag.null"),
         other => other.to_string(),
     }
 }
@@ -44,58 +44,73 @@ fn ping_ok(part: &str) -> Option<bool> {
 
 /// What the report says about the usual suspects, as lines for the terminal.
 pub(crate) fn summary(text: &str) -> Vec<String> {
+    summary_for(i18n::current(), text)
+}
+
+pub(crate) fn summary_for(lang: i18n::Lang, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let cid1 = json_in(between(text, "--- cid 1", "--- cid 2"));
     match &cid1 {
-        Some(v) => out.push(i18n::tr(
+        Some(v) => out.push(i18n::tr_for(
+            lang,
             "diag.dataFmt",
             &[
-                ("enable", &text_or_number(&v["enable"])),
-                ("status", &text_or_number(&v["connect_status"])),
-                ("iface", &text_or_number(&v["ipv4_dev_name"])),
+                ("enable", &text_or_number(lang, &v["enable"])),
+                ("status", &text_or_number(lang, &v["connect_status"])),
+                ("iface", &text_or_number(lang, &v["ipv4_dev_name"])),
             ],
         )),
-        None => out.push(i18n::t("diag.dataMissing")),
+        None => out.push(i18n::lookup(lang, "diag.dataMissing")),
     }
     let chain = between(text, "===== firewall", "--- filter (packet counters)");
-    out.push(i18n::tr(
+    out.push(i18n::tr_for(
+        lang,
         "diag.guardFmt",
         &[(
             "state",
-            &i18n::t(if chain.contains("DROP") { "diag.guardActive" } else { "diag.guardInactive" }),
+            &i18n::lookup(lang, if chain.contains("DROP") { "diag.guardActive" } else { "diag.guardInactive" }),
         )],
     ));
     let reach = between(text, "===== reach the internet", "===== calls");
     let ping = ping_ok(between(reach, "--- ping 223.5.5.5", "--- ping 119.29.29.29"));
-    out.push(i18n::tr(
+    out.push(i18n::tr_for(
+        lang,
         "diag.pingFmt",
         &[(
             "state",
-            &i18n::t(match ping {
-                Some(true) => "diag.pingOk",
-                Some(false) => "diag.pingFail",
-                None => "diag.pingNone",
-            }),
+            &i18n::lookup(
+                lang,
+                match ping {
+                    Some(true) => "diag.pingOk",
+                    Some(false) => "diag.pingFail",
+                    None => "diag.pingNone",
+                },
+            ),
         )],
     ));
     let web = between(reach, "--- http://www.baidu.com", "--- http by address").trim().to_string();
     let web_ok = web.starts_with("http 2") || web.starts_with("http 3");
-    out.push(i18n::tr(
+    out.push(i18n::tr_for(
+        lang,
         "diag.httpFmt",
-        &[("state", &i18n::t(if web_ok { "diag.httpOk" } else { "diag.httpFail" }))],
+        &[("state", &i18n::lookup(lang, if web_ok { "diag.httpOk" } else { "diag.httpFail" }))],
     ));
     let calls = json_in(between(text, "===== calls", "===== agent log"));
     let state = calls.as_ref().and_then(|v| v["data"]["modem"]["state"].as_str().map(str::to_string));
-    out.push(i18n::tr(
+    out.push(i18n::tr_for(
+        lang,
         "diag.callsFmt",
         &[(
             "state",
-            &i18n::t(match state.as_deref() {
-                Some("locked") => "diag.callsLocked",
-                Some("unlocked") => "diag.callsUnlocked",
-                Some(_) => "diag.callsUnknown",
-                None => "diag.callsNone",
-            }),
+            &i18n::lookup(
+                lang,
+                match state.as_deref() {
+                    Some("locked") => "diag.callsLocked",
+                    Some("unlocked") => "diag.callsUnlocked",
+                    Some(_) => "diag.callsUnknown",
+                    None => "diag.callsNone",
+                },
+            ),
         )],
     ));
     out
@@ -153,38 +168,53 @@ Chain openu60_data_off (2 references)\n pkts bytes target prot opt in out source
 
     #[test]
     fn reads_a_blocked_router() {
-        i18n::set_lang(i18n::Lang::ZhCn);
-        let s = summary(SAMPLE);
-        assert!(s[0].contains("enable=0") && s[0].contains("ipv4_ipv6_connected") && s[0].contains("rmnet_data0"), "{}", s[0]);
-        assert!(s[1].ends_with("正在拦截"), "{}", s[1]);
-        assert!(s[2].ends_with("不通"), "{}", s[2]);
-        assert!(s[3].ends_with("打不开"), "{}", s[3]);
-        assert!(s[4].contains("锁着"), "{}", s[4]);
+        let s_zh = summary_for(i18n::Lang::ZhCn, SAMPLE);
+        assert!(s_zh[0].contains("enable=0") && s_zh[0].contains("ipv4_ipv6_connected") && s_zh[0].contains("rmnet_data0"), "{}", s_zh[0]);
+        assert!(s_zh[1].ends_with("正在拦截"), "{}", s_zh[1]);
+        assert!(s_zh[2].ends_with("不通"), "{}", s_zh[2]);
+        assert!(s_zh[3].ends_with("打不开"), "{}", s_zh[3]);
+        assert!(s_zh[4].contains("锁着"), "{}", s_zh[4]);
+
+        let s_pl = summary_for(i18n::Lang::PlPl, SAMPLE);
+        assert_eq!(s_pl[1], "Ochrona danych komórkowych OpenU60: BLOKUJE (reguła zapory DROP aktywna)");
+        assert_eq!(s_pl[2], "Ping routera do internetu (223.5.5.5): brak odpowiedzi");
+        assert_eq!(s_pl[3], "Test HTTP routera: błąd");
+        assert!(s_pl[4].contains("ZABLOKOWANE"), "{}", s_pl[4]);
+
+        let s_en = summary_for(i18n::Lang::EnUs, SAMPLE);
+        assert_eq!(s_en[1], "OpenU60 Cellular Data Guard: BLOCKING (data-off firewall drop active)");
+        assert_eq!(s_en[2], "Router public ping (223.5.5.5): unreachable");
     }
 
     #[test]
     fn reads_a_healthy_router() {
-        i18n::set_lang(i18n::Lang::EnUs);
         let ok = SAMPLE
             .replace("\"enable\": 0,\n\t\"connect_status\": \"ipv4", "\"enable\": 1,\n\t\"connect_status\": \"ipv4")
             .replace("  12 900 DROP all -- * rmnet_data0 0.0.0.0/0 0.0.0.0/0\n", "")
             .replace("--- ping 223.5.5.5\n2 packets transmitted, 0 packets received, 100%", "--- ping 223.5.5.5\n2 packets transmitted, 2 packets received, 0%")
             .replace("http 000 in 8.001s from ", "http 200 in 0.210s from 110.242.68.4")
             .replace("\"state\":\"locked\"", "\"state\":\"unlocked\"");
-        let s = summary(&ok);
+        let s = summary_for(i18n::Lang::EnUs, &ok);
         assert!(s[0].contains("enable=1"), "{}", s[0]);
         assert!(s[1].ends_with("not blocking"), "{}", s[1]);
         assert!(s[2].ends_with("OK"), "{}", s[2]);
         assert!(s[3].ends_with("OK"), "{}", s[3]);
         assert!(s[4].ends_with("unlocked"), "{}", s[4]);
+
+        let s_pl = summary_for(i18n::Lang::PlPl, &ok);
+        assert_eq!(s_pl[1], "Ochrona danych komórkowych OpenU60: nie blokuje");
+        assert_eq!(s_pl[2], "Ping routera do internetu (223.5.5.5): OK");
+        assert_eq!(s_pl[3], "Test HTTP routera: OK");
+        assert_eq!(s_pl[4], "Blokada połączeń (tryb tylko SMS): odblokowane");
     }
 
     #[test]
     fn an_empty_report_says_so_in_polish() {
-        i18n::set_lang(i18n::Lang::PlPl);
-        let s = summary("nothing useful");
-        assert!(s[0].contains("brak danych"), "{}", s[0]);
-        assert!(s[2].ends_with("brak wyniku"), "{}", s[2]);
-        assert!(s[4].ends_with("brak danych"), "{}", s[4]);
+        let s = summary_for(i18n::Lang::PlPl, "nothing useful");
+        assert_eq!(s[0], "Dane mobilne (firmware): brak danych");
+        assert_eq!(s[1], "Ochrona danych komórkowych OpenU60: nie blokuje");
+        assert_eq!(s[2], "Ping routera do internetu (223.5.5.5): brak wyniku");
+        assert_eq!(s[3], "Test HTTP routera: błąd");
+        assert_eq!(s[4], "Blokada połączeń (tryb tylko SMS): brak danych");
     }
 }
