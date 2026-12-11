@@ -1,0 +1,49 @@
+name: OpenU60 International Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: 'Base upstream version (e.g. 0.2.18)'
+        required: true
+        type: string
+      revision:
+        description: 'Fork revision number (e.g. 1 -> 0.2.18-r1)'
+        required: true
+        default: '1'
+        type: string
+      build_number:
+        description: 'Monotonic numeric build ID for router OTA (must increase per release)'
+        required: true
+        type: string
+      notes_en:
+        description: 'Changelog (English)'
+        required: false
+        default: 'OpenU60 International multilingual release (EN / PL / ZH).'
+        type: string
+      notes_pl:
+        description: 'Changelog (Polski)'
+        required: false
+        default: 'Wielojęzyczne wydanie OpenU60 International (EN / PL / ZH).'
+        type: string
+      notes_zh:
+        description: 'Changelog (简体中文)'
+        required: false
+        default: 'OpenU60 International 多语言版本（EN / PL / ZH）。'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Dispatch OpenU60 International Release
+    uses: Pietr/openu60/.github/workflows/fork-release.yml@feature/internationalization
+    with:
+      upstream_version: ${{ inputs.upstream_version }}
+      revision: ${{ inputs.revision }}
+      build_number: ${{ inputs.build_number }}
+      notes_en: ${{ inputs.notes_en }}
+      notes_pl: ${{ inputs.notes_pl }}
+      notes_zh: ${{ inputs.notes_zh }}
+    secrets: inherit
