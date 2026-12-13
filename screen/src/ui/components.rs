@@ -71,8 +71,11 @@ pub fn background(c: &mut Canvas) {
 pub fn app_bar(c: &mut Canvas, title: &str, meta: &str, trailing: &str) {
     let w = crate::gfx::W as f32;
     let h = theme::APP_BAR_H;
-    c.rect(0.0, 0.0, w, h, color::SURFACE);
-    c.rect(0.0, h - 1.0, w, 1.0, color::OUTLINE_VARIANT);
+    // Painted down to the content band, not just to `h`: the row that scrolls past must be
+    // covered by the bar, never show through the seam between the bar and the first row.
+    let fill = theme::content_top();
+    c.rect(0.0, 0.0, w, fill, color::SURFACE);
+    c.rect(0.0, fill - 1.0, w, 1.0, color::OUTLINE_VARIANT);
     let title_w = if trailing.is_empty() { w - 2.0 * theme::MARGIN } else { w - 2.0 * theme::MARGIN - 44.0 };
     let title = ellipsize(c, FontId::Sans, title, type_scale::HEADLINE, title_w.max(0.0));
     c.text(FontId::Sans, &title, theme::MARGIN, h - 24.0, type_scale::HEADLINE, color::ON_SURFACE, Align::Left);
@@ -223,8 +226,11 @@ pub fn button(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, label: &str, fill:
 pub fn nav_bar(c: &mut Canvas, current: usize, labels: &[&str], icons: &[Icon]) -> Vec<[f32; 4]> {
     let w = crate::gfx::W as f32;
     let y0 = crate::gfx::H as f32 - theme::NAV_BAR_H;
-    c.rect(0.0, y0, w, theme::NAV_BAR_H, color::SURFACE_LOW);
-    c.rect(0.0, y0, w, 1.0, color::OUTLINE_VARIANT);
+    // The bar covers everything below the content band, so a row scrolled into the gap above it
+    // never shows: the band edge and the bar edge are the same line.
+    let top = theme::content_bottom();
+    c.rect(0.0, top, w, crate::gfx::H as f32 - top, color::SURFACE_LOW);
+    c.rect(0.0, top, w, 1.0, color::OUTLINE_VARIANT);
     let n = labels.len().max(1);
     let item = w / n as f32;
     let mut out = Vec::with_capacity(n);

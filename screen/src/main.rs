@@ -292,7 +292,7 @@ impl<'f> App<'f> {
         let mut c = self.render(self.view, self.page, self.sub, &s, true);
         // Finger-following drag between pages (or from the cover upward).
         let (ddx, ddy) = self.drag;
-        if self.touch_start.is_some() && s.call.is_none() {
+        if self.touch_start.is_some() && s.call.is_none() && self.page != pages::PAGE_COUNT {
             if self.view == View::Pages && self.sub.is_none() && ddx.abs() > 4.0 && ddx.abs() > ddy.abs() {
                 let next = if ddx < 0.0 { self.page + 1 } else { self.page.wrapping_sub(1) };
                 if next < PAGES && next != pages::PAGE_COUNT {
@@ -548,6 +548,9 @@ impl<'f> App<'f> {
             match ev {
                 Down(x, y) => {
                     self.anim = None;
+                    // A stale drag from an earlier swipe would otherwise slide the whole panel
+                    // sideways on this touch: the panel handles its own gestures, no page drag.
+                    self.drag = (0.0, 0.0);
                     self.touch_start = Some((x, y, Instant::now()));
                     self.panel.down(x, y);
                     return;

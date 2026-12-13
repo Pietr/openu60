@@ -349,6 +349,36 @@ mod tests {
     }
 
     #[test]
+    fn bars_cover_the_scrolled_content_at_the_band_edges() {
+        let fonts = fonts();
+        let s = Status::mock();
+        let set = Settings::default();
+        let mut p = Panel::new();
+        p.drag(-10_000.0);
+        let mut c = Canvas::new(&fonts);
+        p.draw(&mut c, &s, &set);
+        let pm = c.pm.data();
+        let px = |x: u32, y: u32| {
+            let i = (y * crate::gfx::W + x) as usize * 4;
+            (pm[i], pm[i + 1], pm[i + 2])
+        };
+        // A row scrolled right under the app bar must be fully covered down to the band edge.
+        let bg = (17, 19, 24); // color::SURFACE, the app bar fill.
+        for y in [0u32, 20, 40, theme::APP_BAR_H as u32 - 2, theme::content_top() as u32 - 2] {
+            assert_eq!(px(160, y), bg, "app bar leak at y={y}");
+        }
+        // The one row at the band edge is the bar divider, never content.
+        assert_eq!(px(160, theme::content_top() as u32 - 1), (66, 71, 82), "app bar divider moved");
+        // Same for the nav bar, up to the very last row of the screen; its first row is the divider.
+        let bg_low = (25, 28, 33); // color::SURFACE_LOW, the nav bar fill.
+        let h = crate::gfx::H;
+        assert_eq!(px(160, theme::content_bottom() as u32), (66, 71, 82), "nav bar divider moved");
+        for y in [theme::content_bottom() as u32 + 2, 432, h - 2, h - 1] {
+            assert_eq!(px(160, y), bg_low, "nav bar leak at y={y}");
+        }
+    }
+
+    #[test]
     fn scroll_never_leaves_the_content_between_two_positions() {
         let mut p = Panel::new();
         p.drag(-10_000.0);
