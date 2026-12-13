@@ -7,6 +7,7 @@ pub mod input;
 pub mod model;
 pub mod pages;
 pub mod settings;
+pub mod ui;
 pub mod wallpaper;
 
 /// "UTC+08:00" for an offset in minutes.

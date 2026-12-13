@@ -3,7 +3,15 @@
 
 use openu60_screen::gfx::{Canvas, Fonts};
 use openu60_screen::i18n::Lang;
-use openu60_screen::{model::{Call, CallState, Status}, pages, wallpaper};
+use openu60_screen::settings::Settings;
+use openu60_screen::{model::{Call, CallState, Status}, pages, ui, wallpaper};
+
+/// Draws one panel screen with the mock status, for the design sheets.
+fn panel(c: &mut Canvas, s: &Status, tab: ui::navigation::Tab, detail: Option<ui::navigation::Detail>) {
+    let mut p = ui::Panel::new();
+    p.go(tab, detail);
+    p.draw(c, s, &Settings::default());
+}
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -49,6 +57,15 @@ fn main() {
             pages::more::draw(c, &m, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 6, pages::PAGE_COUNT);
         })),
         ("7-call", Box::new(|c: &mut Canvas| { pages::network::draw(c, &s, 0, pages::PAGE_COUNT); pages::call::draw(c, &Call { number: "138 0013 8000".into(), state: CallState::Incoming, since: std::time::Instant::now() }, s.lang); })),
+        // The Material panel: every tab and every detail page, at the device size.
+        ("8-md-home", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Dashboard, None); })),
+        ("8-md-network", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, None); })),
+        ("8-md-wifi", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, None); })),
+        ("8-md-system", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::System, None); })),
+        ("8-md-settings", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Settings, None); })),
+        ("8b-md-signal", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Signal)); })),
+        ("8c-md-charging", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::System, Some(ui::navigation::Detail::Charging)); })),
+        ("8d-md-about", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Settings, Some(ui::navigation::Detail::About)); })),
     ];
     for (name, draw) in pages {
         let mut c = Canvas::new(&fonts);

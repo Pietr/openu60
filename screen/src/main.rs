@@ -18,7 +18,7 @@ use openu60_screen::i18n::{self, tr, tr_args, Lang};
 use openu60_screen::model::Status;
 use openu60_screen::pages::{Action, Hits, Sub};
 use openu60_screen::settings::{self, Settings, HOME};
-use openu60_screen::{actions, data, display, input, pages, wallpaper};
+use openu60_screen::{actions, data, display, input, pages, ui, wallpaper};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 const STOCK_INIT: &str = "/etc/init.d/zte_topsw_devui";
@@ -226,10 +226,12 @@ struct App<'f> {
     sms_page: usize,
     sms_skip: usize,
     presses: Presses,
+    /// The Material panel, shown as the last page.
+    panel: ui::Panel,
     exit: Option<&'static str>,
 }
 
-const PAGES: usize = pages::PAGE_COUNT;
+const PAGES: usize = pages::PAGE_COUNT + 1;
 
 fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
@@ -258,7 +260,11 @@ impl<'f> App<'f> {
                 3 => pages::charge::draw(&mut c, s, page, PAGES),
                 4 => pages::adblock::draw(&mut c, s, page, PAGES),
                 5 => pages::pair::draw(&mut c, s, page, PAGES),
-                _ => pages::more::draw(&mut c, s, &self.settings, sub, page, PAGES),
+                6 => pages::more::draw(&mut c, s, &self.settings, sub, page, PAGES),
+                _ => {
+                    self.panel.draw(&mut c, s, &self.settings);
+                    Hits::new()
+                }
             },
         };
         if record {
@@ -289,7 +295,7 @@ impl<'f> App<'f> {
         if self.touch_start.is_some() && s.call.is_none() {
             if self.view == View::Pages && self.sub.is_none() && ddx.abs() > 4.0 && ddx.abs() > ddy.abs() {
                 let next = if ddx < 0.0 { self.page + 1 } else { self.page.wrapping_sub(1) };
-                if next < PAGES {
+                if next < PAGES && next != pages::PAGE_COUNT {
                     let n = self.render(View::Pages, next, None, &s, false);
                     let mut out = Canvas::new(self.fonts);
                     let dx = ddx.round() as i32;
@@ -537,6 +543,38 @@ impl<'f> App<'f> {
             return;
         }
         self.last_input = Instant::now();
+        // The Material panel is the last page and handles its own touch: tap, scroll, tab swipe.
+        if self.view == View::Pages && self.page == pages::PAGE_COUNT && self.menu == Menu::None {
+            match ev {
+                Down(x, y) => {
+                    self.anim = None;
+                    self.touch_start = Some((x, y, Instant::now()));
+                    self.panel.down(x, y);
+                    return;
+                }
+                Move(x, y) => {
+                    if self.touch_start.is_some() {
+                        self.panel.moved(x, y);
+                        return;
+                    }
+                }
+                Up(x, y) => {
+                    if self.touch_start.take().is_some() {
+                        if let Some(action) = self.panel.up(x, y) {
+                            self.act(action);
+                        }
+                        if self.panel.take_exit() {
+                            // A right swipe on the Dashboard root leaves the panel for page 6,
+                            // in one frame: the panel never animates.
+                            self.page = pages::PAGE_COUNT - 1;
+                            self.anim = None;
+                        }
+                        return;
+                    }
+                }
+                Power(_) => {}
+            }
+        }
         match ev {
             Power(_) => {}
             Down(x, y) => {
@@ -567,7 +605,12 @@ impl<'f> App<'f> {
                         self.slide(prev, (1.0, 0.0), 0.0);
                     } else if self.sub.is_none() && dx < 0.0 && self.page + 1 < PAGES {
                         self.page += 1;
-                        self.slide(prev, (-1.0, 0.0), dx.abs() / 320.0);
+                        if self.page == pages::PAGE_COUNT {
+                            // Entering the panel is instant: there is no transition into it.
+                            self.anim = None;
+                        } else {
+                            self.slide(prev, (-1.0, 0.0), dx.abs() / 320.0);
+                        }
                     } else if self.sub.is_none() && dx > 0.0 && self.page > 0 {
                         self.page -= 1;
                         self.slide(prev, (1.0, 0.0), dx.abs() / 320.0);
@@ -691,7 +734,7 @@ fn run() -> i32 {
         view: initial_view, page: 0, sub: None, menu: Menu::None,
         awake: true, last_input: Instant::now(), hits: Hits::new(), overlay_hits: Hits::new(),
         menu_hits: Vec::new(), touch_start: None, drag: (0.0, 0.0), anim: None, last_call: false, last_usb_prompt: None, last_unread: u32::MAX, sms_page: 0, sms_skip: 0,
-        presses: Presses { times: Vec::new() }, exit: None,
+        presses: Presses { times: Vec::new() }, panel: ui::Panel::new(), exit: None,
     };
     let first = app.frame();
     log(format!("first frame ready at {} ms", t0.elapsed().as_millis()));
