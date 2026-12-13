@@ -9,13 +9,10 @@
   "lang.saved": "已切换语言为：{lang}",
   "lang.menuPrompt": "选择语言（1=English, 2=Polski, 3=简体中文）[1]：",
   "lang.invalid": "请输入 1、2 或 3",
-
   "ui.enterDefault": "（直接回车 = {default}）：",
   "ui.progress": "    {done} / {total} GB  {speed} MB/s  还要约 {mins} 分钟     ",
-
   "cli.usage": "用法：openu60-installer [--lang en|pl|zh] [enable-adb [路由器地址] | status | backup [目录] | backup-full [目录] | install [--new-password] | uninstall | usb-normal [路由器地址] | diag]",
   "cli.unknownCmd": "不认识的命令：{cmd}（用 --help 看用法）",
-
   "menu.intro": "用 USB 线把中兴 U60 Pro 连到这台电脑，然后按顺序做：",
   "menu.1": "  1. 开启 USB 调试（需要路由器后台密码）",
   "menu.2": "  2. 备份路由器配置（几秒钟，建议先做）",
@@ -31,7 +28,6 @@
   "menu.prompt": "请输入数字或 L 后回车：",
   "menu.badChoice": "请输入 0-9 或 L",
   "menu.pause": "\n按回车回到菜单……",
-
   "adb.missingWarn": "这台电脑上没有找到 adb（Google 的安卓调试工具），安装要用到它。",
   "adb.downloadConfirm": "现在从 Google 官网下载吗？",
   "adb.missingErr": "没有 adb，无法继续。可以把 adb 放在本程序同一个文件夹里再试。",
@@ -48,7 +44,6 @@
   "adb.pushFail": "复制到路由器失败（{remote}）：{err}",
   "adb.tmpFail": "无法写临时文件：{err}",
   "adb.execFail": "无法运行 adb：{err}",
-
   "enableAdb.already": "USB 调试已经开着，可以直接做下一步。",
   "enableAdb.intro1": "\n这一步用路由器自己的网页后台把 USB 口切到调试模式。",
   "enableAdb.intro2": "要求：电脑连着路由器的 Wi-Fi（或用 USB 线上网），并且 USB 线插着。",
@@ -58,7 +53,6 @@
   "enableAdb.waiting": "已切到调试模式，等电脑认出 ADB（最多 40 秒）……",
   "enableAdb.connected": "ADB 已连上，可以做下一步了。",
   "enableAdb.timeout": "电脑没认出 ADB",
-
   "drv.replugMacLinux": "请换一根能传数据的 USB 线或换一个 USB 口，再运行一次第 1 步。",
   "drv.winNoUsb": "Windows 没有看到路由器的 USB 设备。请确认 USB 线能传数据（有些线只能充电），换个 USB 口再试。",
   "drv.winReplug": "ADB 接口的驱动已经装好，但 adb 还没认出来。请拔插一次 USB 线，再运行第 1 步。",
@@ -73,7 +67,6 @@
   "drv.winStep3": "3. 选「显示所有设备」→ 下一步 →「从磁盘安装」→「浏览」，打开这个文件：",
   "drv.winStep4": "4. 选「Android ADB Interface」→ 下一步；弹出警告时点「是」",
   "drv.winStep5": "5. 装好后拔插一次 USB 线，回到这里再运行第 1 步",
-
   "status.modelFw": "型号：{model}    固件：{fw}",
   "status.agent": "OpenU60：{installed}，{running}",
   "status.installed": "已安装",
@@ -85,7 +78,6 @@
   "status.no": "无",
   "status.fotaOn": "开（升级会冲掉 OpenU60）",
   "status.fotaOff": "已关闭",
-
   "install.step1": "检查路由器",
   "install.badArch": "不支持的处理器（{arch}），这个版本只适用于中兴 U60 Pro",
   "install.hw": "硬件版本：{model}",
@@ -111,7 +103,6 @@
   "install.newPwWarn2": "下一步：连上路由器的 Wi-Fi，用这个密码打开网页控制台（9090 端口）或配套客户端。",
   "install.usbWarn": "路由器的 USB 口现在还在调试（工厂）模式：USB 共享网络用不了，iPhone 也没法用 USB 线上网。",
   "install.usbAsk": "现在关闭调试模式吗？（以后要更新或卸载时，再做一次第 1 步就行）",
-
   "usb.fallback": "\n电脑没连上路由器的 ADB，改用路由器网页后台切换 USB 模式。",
   "usb.fallbackReq": "要求：电脑连着路由器的 Wi-Fi。",
   "usb.normalOk": "已切回正常模式，USB 共享网络可以用了。",
@@ -120,12 +111,10 @@
   "usb.fail": "切换 USB 模式失败",
   "usb.adbOk": "几秒后 USB 口会切回正常模式：USB 共享网络恢复，ADB 会断开（这是正常的）。",
   "usb.adbInfo": "开机也不会再自动进调试模式。以后要更新或卸载 OpenU60，先做第 1 步。",
-
   "uninstall.confirm": "确定要卸载 OpenU60 吗？路由器会恢复原厂界面和热点模式",
   "uninstall.step": "停止并删除 OpenU60",
   "uninstall.fail": "卸载没有完成",
   "uninstall.ok": "已卸载。/data/openu60 里的数据保留；固件自动升级仍是关闭的。",
-
   "backup.dirDefault": "OpenU60-Backups",
   "backup.kindConfig": "config",
   "backup.kindFull": "full",
@@ -152,7 +141,6 @@
   "backup.readingDev": "\n    正在读取 /dev/{dev}",
   "backup.step6": "写入整体校验值",
   "backup.fullOk": "完整备份完成，每一块都已校验：{dir}",
-
   "diag.null": "（没有这一项）",
   "diag.dataFmt": "移动数据（固件读数）：enable={enable}，连接状态={status}，网卡={iface}",
   "diag.dataMissing": "移动数据（固件读数）：没有读到",
@@ -181,7 +169,6 @@
   "diag.incomplete": "报告没有收集完整（中途断开了？）。已保存收到的部分，建议再做一次。",
   "diag.saved": "已保存：{file}",
   "diag.privacy": "可安全发给作者。里面的 IMEI、卡号、手机号只保留前 5 位，没有 Wi-Fi 密码和短信内容。",
-
   "vu.noResp": "路由器上的 OpenU60 没有回应。请先用第 4 步安装或更新到最新版。",
   "vu.badResp": "路由器回复看不懂：{text}",
   "vu.tooOld": "路由器上的 OpenU60 版本太旧，没有这个功能。请先用第 4 步更新。",
@@ -226,12 +213,17 @@
   "vu.menu4": "  4. 收集测试日志",
   "vu.menu0": "  0. 返回",
   "vu.menuBad": "请输入 0-4 之间的数字",
-
   "web.connErr": "连不上 http://{gw}：{err}。请确认电脑连着路由器的 Wi-Fi 或 USB 网络。",
   "web.readErr": "读取回应失败：{err}",
   "web.badJson": "路由器的回应看不懂（这是中兴 U60 Pro 吗？）",
   "web.badResp": "路由器的回应看不懂",
   "web.rejected": "路由器拒绝了请求（错误 {code}）",
   "web.noParams": "路由器没有返回登录参数，确认地址是 {gw}，并且这台电脑连着它。",
-  "web.badPw": "后台密码不对，或者登录次数太多被暂时锁定了。"
+  "web.badPw": "后台密码不对，或者登录次数太多被暂时锁定了。",
+  "adb.rawTitle": "adb 看到（{adb}）：",
+  "adb.rawEmpty": "adb 没有看到任何设备：路由器不在 USB 调试模式（请先做菜单第 1 项），或者缺少 ADB 驱动。",
+  "adb.rawHint": "unauthorized 表示需要在路由器上确认 USB 调试；offline 表示请重新插拔数据线。",
+  "adb.netConnected": "已通过网络连接：{target}",
+  "status.agentPath": "代理文件：{path}",
+  "status.screenScript": "屏幕面板：{screen}    启动脚本：{script}"
 }

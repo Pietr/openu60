@@ -9,7 +9,18 @@ NEW=/data/local/tmp/openu60-new
 
 agent_running() {
     for d in /proc/[0-9]*; do
-        [ "$(tr "\0" "\n" < $d/cmdline 2>/dev/null | head -1)" = /data/zte-agent ] && return 0
+        case "$(tr "\0" "\n" < $d/cmdline 2>/dev/null | head -1)" in
+            */zte-agent|zte-agent) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# The agent may sit in any of the places an installer or a firmware update used.
+agent_binary() {
+    for p in /data/zte-agent /data/local/tmp/zte-agent /data/openu60/zte-agent \
+             /usr/bin/zte-agent /usr/sbin/zte-agent /opt/zte-agent /data/opt/zte-agent; do
+        if [ -f "$p" ]; then echo "$p"; return 0; fi
     done
     return 1
 }
@@ -18,8 +29,12 @@ cmd_status() {
     echo "model=$(uci -q get zwrt_common_info.common_config.hardware_version)"
     echo "firmware=$(uci -q get zwrt_common_info.common_config.integrate_version)"
     echo "arch=$(uname -m)"
-    [ -x /data/zte-agent ] && echo "agent=installed" || echo "agent=absent"
+    ab=$(agent_binary)
+    if [ -n "$ab" ]; then echo "agent=installed"; else echo "agent=absent"; fi
+    echo "agent_path=${ab:-none}"
     agent_running && echo "agent_running=yes" || echo "agent_running=no"
+    [ -f /data/openu60/screen/openu60-screen ] && echo "screen=installed" || echo "screen=absent"
+    [ -f /data/local/tmp/start_zte_agent.sh ] && echo "start_script=yes" || echo "start_script=no"
     grep -q start_zte_agent.sh /etc/rc.local && echo "boot_hook=yes" || echo "boot_hook=no"
     ls /etc/rc.d 2>/dev/null | grep -q zte_dm && echo "fota=on" || echo "fota=off"
     grep -q "^export ZTE_AGENT_PASSWORD=" /data/local/tmp/start_zte_agent.sh 2>/dev/null && echo "password=set" || echo "password=none"

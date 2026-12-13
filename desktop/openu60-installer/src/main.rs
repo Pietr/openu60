@@ -135,12 +135,47 @@ fn get_adb() -> Result<Adb, String> {
     adb::download()
 }
 
+/// Prints what adb itself sees, so a failed detection says why instead of only "not connected".
+fn show_adb_state(a: &Adb) {
+    let raw = a.run(&["devices", "-l"]);
+    ui::warn(&i18n::tr("adb.rawTitle", &[("adb", &a.path.display().to_string())]));
+    let lines: Vec<&str> = raw.stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() <= 1 {
+        ui::info(&i18n::t("adb.rawEmpty"));
+    } else {
+        for l in lines.iter().skip(1) {
+            println!("      {l}");
+        }
+        ui::info(&i18n::t("adb.rawHint"));
+    }
+    let err = raw.stderr.trim();
+    if !err.is_empty() {
+        println!("      {err}");
+    }
+}
+
 fn with_adb<F: FnOnce(Adb) -> Res>(f: F) -> Res {
     let a = get_adb()?;
-    if !a.connected() {
+    let mut devices = a.devices();
+    if devices.is_empty() {
+        // A modem that left USB debug mode can still answer adb over the LAN.
+        for gw in ["192.168.0.1", "192.168.1.1"] {
+            let target = format!("{gw}:5555");
+            let o = a.run(&["connect", &target]);
+            let said = format!("{}{}", o.stdout, o.stderr).to_lowercase();
+            if said.contains("connected to") && !said.contains("failed") && !said.contains("cannot") {
+                ui::ok(&i18n::tr("adb.netConnected", &[("target", &target)]));
+                break;
+            }
+        }
+        devices = a.devices();
+    }
+    if devices.is_empty() {
+        show_adb_state(&a);
         return Err(i18n::t("adb.notConnected"));
     }
-    if a.devices().len() > 1 {
+    if devices.len() > 1 {
+        show_adb_state(&a);
         return Err(i18n::t("adb.multiDevices"));
     }
     f(a)
@@ -152,17 +187,35 @@ pub(crate) fn push_helper(a: &Adb) -> Res {
     Ok(())
 }
 
+/// A key is blank when the helper did not produce it, or produced "?".
+fn blank(map: &HashMap<String, String>, k: &str) -> bool {
+    map.get(k).map_or(true, |v| v.is_empty() || v == "?")
+}
+
 fn device_status(a: &Adb) -> Result<HashMap<String, String>, String> {
     push_helper(a)?;
     let o = a.helper("status");
     if !o.ok && o.stdout.is_empty() {
         return Err(i18n::tr("adb.statusReadFail", &[("err", o.stderr.trim())]));
     }
-    Ok(o.stdout
+    let mut map: HashMap<String, String> = o.stdout
         .lines()
         .filter_map(|l| l.split_once('='))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        .collect())
+        .collect();
+    // Stock or older firmware may not answer the helper; read the UCI keys directly instead.
+    for (key, uci) in [
+        ("model", "zwrt_common_info.common_config.hardware_version"),
+        ("firmware", "zwrt_common_info.common_config.integrate_version"),
+    ] {
+        if blank(&map, key) {
+            let v = a.shell(&format!("uci -q get {uci}")).stdout.trim().to_string();
+            if !v.is_empty() {
+                map.insert(key.to_string(), v);
+            }
+        }
+    }
+    Ok(map)
 }
 
 fn enable_adb(gateway: Option<&str>) -> Res {
@@ -262,6 +315,14 @@ fn status(a: &Adb) -> Res {
             ("installed", &i18n::t(if g("agent") == "installed" { "status.installed" } else { "status.absent" })),
             ("running", &i18n::t(if g("agent_running") == "yes" { "status.running" } else { "status.stopped" })),
         ],
+    ));
+    if g("agent") == "installed" {
+        ui::info(&i18n::tr("status.agentPath", &[("path", g("agent_path"))]));
+    }
+    ui::info(&i18n::tr(
+        "status.screenScript",
+        &[("screen", &i18n::t(if g("screen") == "installed" { "status.installed" } else { "status.absent" })),
+          ("script", &i18n::t(if g("start_script") == "yes" { "status.yes" } else { "status.no" }))],
     ));
     ui::info(&i18n::tr(
         "status.bootFota",

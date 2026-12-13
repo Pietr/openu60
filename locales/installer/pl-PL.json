@@ -9,13 +9,10 @@
   "lang.saved": "Ustawiono język: {lang}",
   "lang.menuPrompt": "Wybierz język (1=English, 2=Polski, 3=简体中文) [1]: ",
   "lang.invalid": "Wpisz 1, 2 lub 3",
-
   "ui.enterDefault": " (Enter = {default}): ",
   "ui.progress": "    {done} / {total} GB  {speed} MB/s  ~{mins} min pozostało     ",
-
   "cli.usage": "Użycie: openu60-installer [--lang en|pl|zh] [enable-adb [brama] | status | backup [katalog] | backup-full [katalog] | install [--new-password] | uninstall | usb-normal [brama] | diag]",
   "cli.unknownCmd": "Nieznane polecenie: {cmd} (użyj --help)",
-
   "menu.intro": "Podłącz ZTE U60 Pro kablem USB i wykonaj kroki po kolei:",
   "menu.1": "  1. Włącz debugowanie USB / ADB (wymaga hasła administratora routera)",
   "menu.2": "  2. Wykonaj kopię konfiguracji routera (kilka sekund, zalecane na start)",
@@ -31,7 +28,6 @@
   "menu.prompt": "Wpisz opcję i naciśnij Enter: ",
   "menu.badChoice": "Wpisz cyfrę 0-9 lub L",
   "menu.pause": "\nNaciśnij Enter, aby wrócić do menu...",
-
   "adb.missingWarn": "Nie znaleziono narzędzia adb (Android Debug Bridge) na tym komputerze; jest wymagane do instalacji.",
   "adb.downloadConfirm": "Pobrać oficjalne platform-tools od Google teraz?",
   "adb.missingErr": "Nie można kontynuować bez adb. Możesz umieścić plik adb w folderze z tym programem i spróbować ponownie.",
@@ -48,7 +44,6 @@
   "adb.pushFail": "Błąd kopiowania na router ({remote}): {err}",
   "adb.tmpFail": "Nie można zapisać pliku tymczasowego: {err}",
   "adb.execFail": "Nie udało się uruchomić adb: {err}",
-
   "enableAdb.already": "Debugowanie USB jest już włączone; możesz przejść do kolejnego kroku.",
   "enableAdb.intro1": "\nTen krok przełącza port USB routera w tryb debugowania przez jego panel WWW.",
   "enableAdb.intro2": "Wymaganie: komputer połączony z Wi-Fi routera (lub siecią USB) i podpięty kabel USB.",
@@ -58,7 +53,6 @@
   "enableAdb.waiting": "Przełączono na tryb debugowania; oczekiwanie na wykrycie ADB (do 40 s)...",
   "enableAdb.connected": "ADB połączone; można przejść do następnego kroku.",
   "enableAdb.timeout": "Komputer nie wykrył urządzenia ADB",
-
   "drv.replugMacLinux": "Użyj kabla USB obsługującego transfer danych lub innego portu i ponów krok 1.",
   "drv.winNoUsb": "System Windows nie widzi urządzenia USB routera. Sprawdź kabel danych i spróbuj innego portu USB.",
   "drv.winReplug": "Sterownik ADB jest już zainstalowany, ale adb nie wykrył routera. Odłącz/podłącz USB i powtórz krok 1.",
@@ -73,7 +67,6 @@
   "drv.winStep3": "3. Wybierz 'Pokaż wszystkie urządzenia' -> Dalej -> 'Z dysku...' -> Przeglądaj i otwórz plik:",
   "drv.winStep4": "4. Wybierz 'Android ADB Interface' -> Dalej -> zatwierdź ostrzeżenie przyciskiem Tak",
   "drv.winStep5": "5. Odłącz i podłącz ponownie kabel USB, a następnie powtórz krok 1",
-
   "status.modelFw": "Model: {model}    Firmware: {fw}",
   "status.agent": "OpenU60: {installed}, {running}",
   "status.installed": "zainstalowano",
@@ -85,7 +78,6 @@
   "status.no": "wyłączony",
   "status.fotaOn": "WŁĄCZONE (aktualizacja firmware nadpisze OpenU60)",
   "status.fotaOff": "wyłączone",
-
   "install.step1": "Sprawdzanie routera",
   "install.badArch": "Nieobsługiwana architektura ({arch}); ta wersja jest przeznaczona tylko dla ZTE U60 Pro (aarch64)",
   "install.hw": "Wersja sprzętowa: {model}",
@@ -111,7 +103,6 @@
   "install.newPwWarn2": "Następny krok: połącz się z Wi-Fi routera i zaloguj do panelu WWW (port 9090) lub aplikacji tym hasłem.",
   "install.usbWarn": "Port USB routera nadal jest w trybie debugowania (fabrycznym); udostępnianie sieci przez USB jest wstrzymane.",
   "install.usbAsk": "Przywrócić teraz normalny tryb USB (tethering)? (Gdy znów będzie potrzebne ADB, użyj kroku 1)",
-
   "usb.fallback": "\nADB routera nie jest podłączone; przełączanie trybu USB przez panel WWW.",
   "usb.fallbackReq": "Wymaganie: komputer połączony z Wi-Fi routera.",
   "usb.normalOk": "Przywrócono normalny tryb USB; USB tethering działa ponownie.",
@@ -120,12 +111,10 @@
   "usb.fail": "Nie udało się przełączyć trybu USB",
   "usb.adbOk": "Port USB wróci do normalnego trybu za kilka sekund: tethering USB zostanie przywrócony, a ADB się rozłączy (to normalne).",
   "usb.adbInfo": "Tryb debugowania nie włączy się przy starcie systemu. Użyj kroku 1, gdy ADB będzie znów potrzebne.",
-
   "uninstall.confirm": "Odinstalować OpenU60? Router wróci do fabrycznego ekranu i trybu hotspota",
   "uninstall.step": "Zatrzymywanie i usuwanie OpenU60",
   "uninstall.fail": "Odinstalowanie nie zakończyło się poprawnie",
   "uninstall.ok": "Odinstalowano. Dane w /data/openu60 zostały zachowane; FOTA pozostaje wyłączone.",
-
   "backup.dirDefault": "OpenU60-Backups",
   "backup.kindConfig": "config",
   "backup.kindFull": "full",
@@ -152,7 +141,6 @@
   "backup.readingDev": "\n    Odczyt /dev/{dev}",
   "backup.step6": "Zapisywanie końcowych sum kontrolnych MD5",
   "backup.fullOk": "Pełna kopia zakończona, wszystkie bloki zweryfikowane: {dir}",
-
   "diag.null": "(brak)",
   "diag.dataFmt": "Dane mobilne (firmware): enable={enable}, stan={status}, interfejs={iface}",
   "diag.dataMissing": "Dane mobilne (firmware): brak danych",
@@ -181,7 +169,6 @@
   "diag.incomplete": "Raport może być niepełny (zerwane połączenie?); zapisano zebraną część.",
   "diag.saved": "Zapisano: {file}",
   "diag.privacy": "Bezpieczne do wysłania: IMEI, ICCID i numery są ucięte do 5 znaków; bez haseł Wi-Fi i treści SMS.",
-
   "vu.noResp": "OpenU60 na routerze nie odpowiedział. Zainstaluj lub zaktualizuj najpierw w kroku 4.",
   "vu.badResp": "Nieczytelna odpowiedź routera: {text}",
   "vu.tooOld": "Wersja OpenU60 na routerze jest zbyt stara dla tej funkcji. Zaktualizuj w kroku 4.",
@@ -226,12 +213,17 @@
   "vu.menu4": "  4. Zbierz log testowy",
   "vu.menu0": "  0. Wstecz",
   "vu.menuBad": "Wpisz cyfrę od 0 do 4",
-
   "web.connErr": "Nie można połączyć z http://{gw}: {err}. Sprawdź połączenie z Wi-Fi lub USB routera.",
   "web.readErr": "Błąd odczytu odpowiedzi: {err}",
   "web.badJson": "Nieczytelna odpowiedź routera (czy to na pewno ZTE U60 Pro?)",
   "web.badResp": "Nieczytelna odpowiedź routera",
   "web.rejected": "Router odrzucił żądanie (błąd {code})",
   "web.noParams": "Router nie zwrócił parametrów logowania; sprawdź adres {gw} i połączenie.",
-  "web.badPw": "Nieprawidłowe hasło administratora lub tymczasowa blokada po zbyt wielu próbach."
+  "web.badPw": "Nieprawidłowe hasło administratora lub tymczasowa blokada po zbyt wielu próbach.",
+  "adb.rawTitle": "Co widzi adb ({adb}):",
+  "adb.rawEmpty": "adb nie widzi żadnego urządzenia: modem nie jest w trybie debugowania USB (opcja 1 z menu) albo brakuje sterownika ADB.",
+  "adb.rawHint": "unauthorized = zaakceptuj prośbę o debugowanie USB na modemie; offline = przepnij kabel.",
+  "adb.netConnected": "Połączono przez sieć: {target}",
+  "status.agentPath": "Plik agenta: {path}",
+  "status.screenScript": "Panel ekranu: {screen}    Skrypt startowy: {script}"
 }
