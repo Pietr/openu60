@@ -23,6 +23,22 @@ fn line(c: &mut Canvas, x: f32, w: f32, y: f32, label: &str, value: &str) -> f32
     y + 22.0
 }
 
+/// One carrier line: a dot marks the anchor cell, then the band, its width and the RSRP when the
+/// firmware reports one. Columns are fixed so a list stays readable down the card.
+fn carrier_row(c: &mut Canvas, x: f32, w: f32, y: f32, car: &model::Carrier) {
+    let mut tx = x;
+    if car.primary {
+        c.circle(x + 3.0, y - 4.0, 2.5, color::PRIMARY);
+        tx += 10.0;
+    }
+    c.text(FontId::Sans, &car.band, tx, y, type_scale::TITLE, color::ON_SURFACE, Align::Left);
+    let bw = if car.bw_mhz > 0.0 { format!("{:.0} MHz", car.bw_mhz) } else { "—".to_string() };
+    c.text(FontId::Sans, &bw, x + w - 84.0, y, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Right);
+    if car.rsrp < 0.0 {
+        c.text(FontId::Digits, &format!("{:.0} dBm", car.rsrp), x + w, y, type_scale::BODY, color::ON_SURFACE, Align::Right);
+    }
+}
+
 fn signal(c: &mut Canvas, ctx: &Ctx) -> Out {
     let (s, lang, x, w) = (ctx.s, ctx.lang, ctx.x, ctx.w);
     let mut out = Out::new();
@@ -43,13 +59,29 @@ fn signal(c: &mut Canvas, ctx: &Ctx) -> Out {
     c.level_bar(x + 14.0, y + 82.0, w - 28.0, 8.0, s.bars as f32 / 4.0, tint);
     y += hero + space::X3;
 
-    let h = 4.0 * 22.0 + 34.0;
+    let h = 2.0 * 22.0 + 34.0;
     let by = super::titled_card(c, x, y, w, h, tr(lang, "md.detail.signal"));
     let mut ly = by + 12.0;
     ly = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, "RSRP", &format!("{:.0} dBm", s.rsrp));
-    ly = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, "SINR", &format!("{:.1} dB", s.sinr));
-    ly = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, tr(lang, "md.signal.band"), if s.band.is_empty() { "—" } else { s.band.as_str() });
-    let _ = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, tr(lang, "md.signal.bw"), &format!("{:.0} MHz", s.bandwidth_mhz));
+    let _ = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, "SINR", &format!("{:.1} dB", s.sinr));
+    y += h + space::X3;
+
+    // Every carrier the modem has aggregated, anchor first. A 5G NSA link always has more than
+    // one, and the old page showed only the main band, so the whole point was invisible.
+    let rows = if s.carriers.is_empty() { 2 } else { s.carriers.len() };
+    let h = rows as f32 * 22.0 + 40.0;
+    let by = super::titled_card(c, x, y, w, h, tr(lang, "md.signal.carriers"));
+    let mut ly = by + 12.0;
+    if s.carriers.is_empty() {
+        // Nothing from the modem yet: fall back to the summary the network page shows.
+        ly = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, tr(lang, "md.signal.band"), if s.band.is_empty() { "—" } else { s.band.as_str() });
+        let _ = line(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, tr(lang, "md.signal.bw"), &format!("{:.0} MHz", s.bandwidth_mhz));
+    } else {
+        for car in &s.carriers {
+            carrier_row(c, x + theme::CARD_PAD, w - 2.0 * theme::CARD_PAD, ly, car);
+            ly += 22.0;
+        }
+    }
     y += h + space::X3;
 
     // Roaming and the manual clock sync, which the stock network page also offers here.

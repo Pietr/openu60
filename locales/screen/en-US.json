@@ -277,6 +277,7 @@
   "md.battery": "Battery",
   "md.signal.band": "Band",
   "md.signal.bw": "Bandwidth",
+  "md.signal.carriers": "Carriers",
   "md.about.runtime": "Runtime",
   "md.about.version": "Screen v{v}",
   "md.about.agent": "Agent API",

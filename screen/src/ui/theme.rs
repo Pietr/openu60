@@ -69,23 +69,28 @@ pub mod type_scale {
     pub const MICRO: f32 = 9.0;
 }
 
-/// Height of the top app bar (meta strip plus title), in device pixels.
-pub const APP_BAR_H: f32 = 56.0;
+/// Height of the top app bar (title plus meta strip), in device pixels.
+pub const APP_BAR_H: f32 = 44.0;
 /// Height of the bottom navigation bar.
 pub const NAV_BAR_H: f32 = 52.0;
 /// Horizontal page margin.
 pub const MARGIN: f32 = 12.0;
 /// Inner card padding.
 pub const CARD_PAD: f32 = 12.0;
+/// Air between the app bar and the first content row, so a card never sits on the divider.
+pub const CONTENT_GAP_TOP: f32 = 4.0;
+/// Air between the last content row and the navigation bar, so the end of a list is reachable.
+pub const CONTENT_GAP_BOTTOM: f32 = 8.0;
 
-/// First row of the scrollable area.
+/// First row of the scrollable area: below the app bar, with a few pixels to spare.
 pub const fn content_top() -> f32 {
-    APP_BAR_H
+    APP_BAR_H + CONTENT_GAP_TOP
 }
 
-/// One past the last row of the scrollable area.
+/// One past the last row of the scrollable area: above the navigation bar, with a few pixels
+/// to spare, so the last card is never hidden behind the bar.
 pub const fn content_bottom() -> f32 {
-    crate::gfx::H as f32 - NAV_BAR_H
+    crate::gfx::H as f32 - NAV_BAR_H - CONTENT_GAP_BOTTOM
 }
 
 /// Visible height of the scrollable area.
@@ -132,11 +137,24 @@ mod tests {
 
     #[test]
     fn layout_bands_do_not_overlap() {
-        assert!(content_top() >= APP_BAR_H);
-        assert_eq!(content_bottom(), 428.0);
+        // The scrollable band starts below the app bar and ends above the navigation bar.
+        assert!(content_top() > APP_BAR_H, "content touches the app bar divider");
+        assert!(content_bottom() < crate::gfx::H as f32 - NAV_BAR_H, "content touches the nav bar");
+        assert_eq!(content_top(), 48.0);
+        assert_eq!(content_bottom(), 420.0);
         assert_eq!(content_h(), 372.0);
         assert!(content_h() > 0.0);
         assert_eq!(content_w(), 296.0);
+    }
+
+    #[test]
+    fn app_bar_carries_a_title_and_meta_on_two_baselines() {
+        // 44 dp is tight but both lines still fit: title baseline and meta baseline are apart.
+        assert!(APP_BAR_H >= 40.0 && APP_BAR_H <= 48.0, "app bar height drifted: {APP_BAR_H}");
+        let title_baseline = APP_BAR_H - 24.0;
+        let meta_baseline = APP_BAR_H - 9.0;
+        assert!(title_baseline + type_scale::HEADLINE * 0.25 < meta_baseline);
+        assert!(meta_baseline + 3.0 < APP_BAR_H, "meta text leaves the bar");
     }
 
     #[test]

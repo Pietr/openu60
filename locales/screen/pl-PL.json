@@ -278,6 +278,7 @@
   "md.temp": "Temp.",
   "md.signal.band": "Pasmo",
   "md.signal.bw": "Szerokość",
+  "md.signal.carriers": "Nośne",
   "md.about.runtime": "Środowisko",
   "md.about.version": "Ekran v{v}",
   "md.about.agent": "API agenta",

@@ -67,16 +67,21 @@ pub fn background(c: &mut Canvas) {
 }
 
 /// Top app bar: title on the left, a small meta line under it, a trailing value on the right.
+/// Two baselines inside 44 dp: the title sits on top, the meta strip right below it.
 pub fn app_bar(c: &mut Canvas, title: &str, meta: &str, trailing: &str) {
     let w = crate::gfx::W as f32;
-    c.rect(0.0, 0.0, w, theme::APP_BAR_H, color::SURFACE);
-    c.rect(0.0, theme::APP_BAR_H - 1.0, w, 1.0, color::OUTLINE_VARIANT);
-    c.text(FontId::Sans, title, theme::MARGIN, 24.0, type_scale::HEADLINE, color::ON_SURFACE, Align::Left);
+    let h = theme::APP_BAR_H;
+    c.rect(0.0, 0.0, w, h, color::SURFACE);
+    c.rect(0.0, h - 1.0, w, 1.0, color::OUTLINE_VARIANT);
+    let title_w = if trailing.is_empty() { w - 2.0 * theme::MARGIN } else { w - 2.0 * theme::MARGIN - 44.0 };
+    let title = ellipsize(c, FontId::Sans, title, type_scale::HEADLINE, title_w.max(0.0));
+    c.text(FontId::Sans, &title, theme::MARGIN, h - 24.0, type_scale::HEADLINE, color::ON_SURFACE, Align::Left);
     if !meta.is_empty() {
-        c.text(FontId::Sans, meta, theme::MARGIN, 42.0, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Left);
+        let meta = ellipsize(c, FontId::Sans, meta, type_scale::LABEL, w - 2.0 * theme::MARGIN);
+        c.text(FontId::Sans, &meta, theme::MARGIN, h - 9.0, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Left);
     }
     if !trailing.is_empty() {
-        c.text(FontId::Digits, trailing, w - theme::MARGIN, 26.0, type_scale::TITLE, color::ON_SURFACE, Align::Right);
+        c.text(FontId::Digits, trailing, w - theme::MARGIN, h - 23.0, type_scale::TITLE, color::ON_SURFACE, Align::Right);
     }
 }
 

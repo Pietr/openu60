@@ -335,36 +335,37 @@ fn run(status: Arc<Mutex<Status>>) {
                     }
                     s.bars = num(&sig["signalbar"]).unwrap_or(0.0).clamp(0.0, 4.0) as u8;
                     s.roaming = sig["rmcc"].as_u64().map(|mcc| mcc != 460).unwrap_or(false);
-                    // lteca: "pci,band,scell,earfcn,bw;..." — first entry is the primary cell.
-                    let ca: Vec<(String, f32)> = sig["lteca"]
-                        .as_str()
-                        .unwrap_or("")
-                        .split(';')
-                        .filter_map(|c| {
-                            let f: Vec<&str> = c.split(',').collect();
-                            (f.len() >= 5).then(|| (format!("B{}", f[1]), f[4].parse::<f32>().unwrap_or(0.0)))
-                        })
-                        .collect();
-                    if !ca.is_empty() {
-                        s.band = ca.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join("+");
-                        s.bandwidth_mhz = ca.iter().map(|c| c.1).sum();
-                    }
-                    // 5G: primary NR band plus the secondaries in nrca. NR carrier aggregation
-                    // is what carriers sell as 5G-A.
+                    // Every carrier the modem reports, not just the anchor: `lteca` holds the LTE
+                    // primary and its secondaries, `nrca` the NR ones. A 5G NSA link has both, and
+                    // the signal detail page lists them all.
+                    let lte = crate::model::lte_carriers(sig["lteca"].as_str().unwrap_or(""));
+                    let mut carriers = Vec::new();
                     if s.net_type == "5G" {
-                        let pcc_band = sig["nr5g_action_band"].as_str().unwrap_or("").trim().trim_start_matches(['n', 'N']).to_string();
-                        let pcc_bw = num(&sig["nr5g_bandwidth"]).unwrap_or(0.0) as f32;
-                        let sccs = crate::model::nr_secondaries(sig["nrca"].as_str().unwrap_or(""));
-                        if !pcc_band.is_empty() {
-                            let mut bands = vec![format!("n{pcc_band}")];
-                            bands.extend(sccs.iter().map(|(b, _)| format!("n{b}")));
-                            s.band = bands.join("+");
-                            s.bandwidth_mhz = pcc_bw + sccs.iter().map(|(_, bw)| *bw).sum::<f32>();
+                        let nr = crate::model::nr_carriers(
+                            sig["nr5g_action_band"].as_str().unwrap_or(""),
+                            num(&sig["nr5g_bandwidth"]).unwrap_or(0.0) as f32,
+                            num(&sig["nr5g_rsrp"]).unwrap_or(0.0) as f32,
+                            num(&sig["nr5g_snr"]).unwrap_or(0.0) as f32,
+                            sig["nrca"].as_str().unwrap_or(""),
+                        );
+                        if !nr.is_empty() {
+                            s.band = crate::model::carrier_bands(&nr);
+                            s.bandwidth_mhz = crate::model::carriers_bw(&nr);
+                            // More than one NR carrier is what carriers sell as 5G-A.
+                            if nr.len() > 1 {
+                                s.net_type = "5G-A".into();
+                            }
                         }
-                        if !sccs.is_empty() {
-                            s.net_type = "5G-A".into();
-                        }
+                        carriers = nr;
                     }
+                    if !lte.is_empty() {
+                        if carriers.is_empty() {
+                            s.band = crate::model::carrier_bands(&lte);
+                            s.bandwidth_mhz = crate::model::carriers_bw(&lte);
+                        }
+                        carriers.extend(lte);
+                    }
+                    s.carriers = carriers;
                 }));
             }
         }

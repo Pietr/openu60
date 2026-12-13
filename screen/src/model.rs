@@ -26,6 +26,9 @@ pub struct Status {
     pub net_type: String, // "4G", "5G", "无服务"
     pub band: String,     // "B3", "N78"
     pub bandwidth_mhz: f32,
+    /// Every carrier in use, anchor first: the LTE primary plus its secondaries, and the NR ones
+    /// when 5G is in play. Empty until the first signal poll.
+    pub carriers: Vec<Carrier>,
     pub rsrp: f32,
     pub sinr: f32,
     pub bars: u8, // 0..=4
@@ -103,6 +106,21 @@ pub struct Status {
     pub sms: Vec<Sms>,
     pub sms_loaded: bool,
     pub lang: Lang,
+}
+
+/// One radio carrier the modem is using: the anchor cell plus every aggregated one. The band
+/// string carries the radio access technology ("B3" for LTE, "n78" for NR), so a list of these is
+/// the full picture behind a 5G NSA or carrier-aggregation connection.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Carrier {
+    pub band: String,
+    pub bw_mhz: f32,
+    /// Physical cell id; 0 when the firmware did not report one.
+    pub pci: u16,
+    pub rsrp: f32,
+    pub sinr: f32,
+    /// True for the cell the connection is anchored on.
+    pub primary: bool,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -198,11 +216,18 @@ impl Status {
             day: 7,
             weekday: 6,
             carrier: "中国移动".into(),
-            net_type: "4G".into(),
-            band: "B3".into(),
-            bandwidth_mhz: 20.0,
-            rsrp: -102.0,
-            sinr: 8.0,
+            net_type: "5G".into(),
+            band: "n78+n1".into(),
+            bandwidth_mhz: 120.0,
+            // A 5G NSA link as the modem reports it: an NR anchor, an NR secondary and the LTE
+            // anchor cell that carries the signalling.
+            carriers: vec![
+                Carrier { band: "n78".into(), bw_mhz: 100.0, pci: 366, rsrp: -79.0, sinr: 12.0, primary: true },
+                Carrier { band: "n1".into(), bw_mhz: 20.0, pci: 892, rsrp: -80.5, sinr: 9.5, primary: false },
+                Carrier { band: "B3".into(), bw_mhz: 20.0, pci: 265, rsrp: -98.0, sinr: 7.0, primary: false },
+            ],
+            rsrp: -79.0,
+            sinr: 12.0,
             bars: 2,
             roaming: true,
             down_bps: 1_430_000.0,
@@ -371,31 +396,133 @@ pub fn quality(lang: Lang, rsrp: f32, sinr: f32) -> (&'static str, u8) {
 /// NR channel bandwidths (TS 38.101), in MHz.
 const NR_BW: [u32; 17] = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 200, 400];
 
-/// Secondary NR carriers from the agent's `nrca`: (band, bandwidth MHz). The U60 Pro firmware
-/// writes "SCC index, PCI, state, band, NR-ARFCN, bandwidth, UL, RSRP, RSRQ, SINR, RSSI" per
-/// secondary; a bandwidth that is not a real NR channel width counts as 0.
-pub fn nr_secondaries(nrca: &str) -> Vec<(String, f32)> {
-    nrca.split(';')
-        .filter_map(|e| {
-            let f: Vec<&str> = e.split(',').map(str::trim).collect();
-            if f.len() < 11 || f[3].is_empty() {
-                return None;
-            }
-            let bw = f[5].trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok().filter(|v| NR_BW.contains(v)).unwrap_or(0);
-            Some((f[3].to_string(), bw as f32))
-        })
-        .collect()
+/// A band number without the leading "n"/"N" and without padding.
+fn nr_band(raw: &str) -> String {
+    raw.trim().trim_start_matches(['n', 'N']).to_string()
+}
+
+/// LTE carriers from the agent's `lteca`: one row per cell, "pci,band,scell,earfcn,bw;...". The
+/// firmware lists the primary cell first and repeats a secondary row now and then; rows with a
+/// zero or impossible band (padding, a truncated write) are dropped instead of guessed at.
+pub fn lte_carriers(lteca: &str) -> Vec<Carrier> {
+    let mut out: Vec<Carrier> = Vec::new();
+    for row in lteca.split(';') {
+        let f: Vec<&str> = row.split(',').map(str::trim).collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let pci = f[0].parse::<u16>().unwrap_or(u16::MAX);
+        let band = f[1].parse::<u16>().unwrap_or(0);
+        if band == 0 || pci > 503 {
+            continue;
+        }
+        let name = format!("B{band}");
+        if out.iter().any(|c| c.pci == pci && c.band == name) {
+            continue;
+        }
+        let bw = f[4].parse::<f32>().unwrap_or(0.0);
+        let primary = out.is_empty();
+        out.push(Carrier { band: name, bw_mhz: bw, pci, primary, ..Carrier::default() });
+    }
+    out
+}
+
+/// NR carriers: the primary cell from `nr5g_action_band` plus every secondary in the agent's
+/// `nrca` ("SCC, PCI, state, band, ARFCN, bw, UL, RSRP, RSRQ, SINR, RSSI" per secondary). A
+/// bandwidth that is not a real NR channel width counts as 0 rather than a made-up figure. When
+/// the primary band is missing the first secondary becomes the anchor, so one cell is always
+/// marked as primary.
+pub fn nr_carriers(pcc_band: &str, pcc_bw: f32, pcc_rsrp: f32, pcc_sinr: f32, nrca: &str) -> Vec<Carrier> {
+    let mut out: Vec<Carrier> = Vec::new();
+    let pcc = nr_band(pcc_band);
+    if !pcc.is_empty() && pcc != "0" {
+        out.push(Carrier { band: format!("n{pcc}"), bw_mhz: pcc_bw, rsrp: pcc_rsrp, sinr: pcc_sinr, primary: true, ..Carrier::default() });
+    }
+    for row in nrca.split(';') {
+        let f: Vec<&str> = row.split(',').map(str::trim).collect();
+        if f.len() < 11 {
+            continue;
+        }
+        let band = nr_band(f[3]);
+        if band.is_empty() || band == "0" {
+            continue;
+        }
+        let name = format!("n{band}");
+        let pci = f[1].parse::<u16>().unwrap_or(0);
+        if out.iter().any(|c| c.pci == pci && c.band == name) {
+            continue;
+        }
+        let bw = f[5].trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok().filter(|v| NR_BW.contains(v)).unwrap_or(0);
+        let primary = out.is_empty();
+        out.push(Carrier {
+            band: name,
+            bw_mhz: bw as f32,
+            pci,
+            rsrp: f[7].parse::<f32>().unwrap_or(0.0),
+            sinr: f[9].parse::<f32>().unwrap_or(0.0),
+            primary,
+        });
+    }
+    out
+}
+
+/// "n78+n1" from a carrier list, in list order.
+pub fn carrier_bands(list: &[Carrier]) -> String {
+    list.iter().map(|c| c.band.as_str()).collect::<Vec<_>>().join("+")
+}
+
+/// Total bandwidth of a carrier list, in MHz.
+pub fn carriers_bw(list: &[Carrier]) -> f32 {
+    list.iter().map(|c| c.bw_mhz).sum()
 }
 
 #[cfg(test)]
-mod nr_tests {
+mod carrier_tests {
     use super::*;
 
     #[test]
-    fn parses_china_unicom_3cc() {
-        let v = nr_secondaries("0, 892,1,1,428910,20,0,-80.5,-11.0,9.5,-70.0;1, 366,1,78,627264,100,0,-79.0,-10.5,12.0,-68.0;");
-        assert_eq!(v, vec![("1".to_string(), 20.0), ("78".to_string(), 100.0)]);
-        assert!(nr_secondaries("").is_empty());
-        assert!(nr_secondaries("412,78,0,638688,60").is_empty());
+    fn lte_ca_lists_every_cell_once() {
+        let v = lte_carriers("265,3,0,1775,15;265,1,2,150,20;265,1,2,150,20;bad;");
+        assert_eq!(v.len(), 2, "one duplicated row and one junk row dropped");
+        assert_eq!(v[0].band, "B3");
+        assert_eq!(v[0].bw_mhz, 15.0);
+        assert_eq!(v[0].pci, 265);
+        assert!(v[0].primary);
+        assert_eq!(v[1].band, "B1");
+        assert!(!v[1].primary);
+        assert!(lte_carriers("").is_empty());
+        assert!(lte_carriers("0,0,0,0,0;").is_empty());
+    }
+
+    #[test]
+    fn nr_ca_has_the_primary_first_then_the_secondaries() {
+        let v = nr_carriers("78", 100.0, -79.0, 12.0, "0, 892,1,1,428910,20,0,-80.5,-11.0,9.5,-70.0;1, 366,1,3,185000,20,0,-82.0,-10.5,8.0,-68.0;");
+        assert_eq!(v.len(), 3, "primary plus two secondaries");
+        assert_eq!(v[0].band, "n78");
+        assert_eq!(v[0].bw_mhz, 100.0);
+        assert!(v[0].primary);
+        assert_eq!(v[1].band, "n1");
+        assert_eq!(v[1].bw_mhz, 20.0);
+        assert_eq!(v[1].rsrp, -80.5);
+        assert!(!v[1].primary);
+        assert_eq!(v[2].band, "n3");
+        assert_eq!(carrier_bands(&v), "n78+n1+n3");
+        assert_eq!(carriers_bw(&v), 140.0);
+    }
+
+    #[test]
+    fn a_missing_primary_band_still_marks_an_anchor() {
+        let v = nr_carriers("", 0.0, 0.0, 0.0, "0, 892,1,1,428910,20,0,-80.5,-11.0,9.5,-70.0;");
+        assert_eq!(v.len(), 1);
+        assert!(v[0].primary);
+        assert_eq!(v[0].band, "n1");
+    }
+
+    #[test]
+    fn a_bad_bandwidth_is_not_invented() {
+        let v = nr_carriers("78", 100.0, -79.0, 12.0, "0, 892,1,1,428910,17,0,-80.5,-11.0,9.5,-70.0;");
+        assert_eq!(v[1].bw_mhz, 0.0, "17 MHz is not an NR channel width");
+        assert!(nr_carriers("78", 100.0, -79.0, 12.0, "").len() == 1, "primary alone");
+        assert!(nr_carriers("", 0.0, 0.0, 0.0, "").is_empty());
     }
 }

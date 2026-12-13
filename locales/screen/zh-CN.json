@@ -281,5 +281,6 @@
   "md.about.runtime": "运行环境",
   "md.about.version": "屏幕 v{v}",
   "md.about.agent": "代理接口",
-  "md.settings.language_next": "切换到 {lang}"
+  "md.settings.language_next": "切换到 {lang}",
+  "md.signal.carriers": "载波"
 }
