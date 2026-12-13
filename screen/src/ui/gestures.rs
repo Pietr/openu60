@@ -13,6 +13,9 @@ pub const SWIPE_MIN: f32 = 56.0;
 pub const FLICK_MIN: f32 = 28.0;
 /// "Quick" means the whole contact was shorter than this.
 pub const FLICK_MS: u128 = 250.0 as u128;
+/// Largest movement a finger can make between two reports. A touch panel that jumps farther
+/// than this on one event is reporting noise (contact bounce, a dead coordinate), not a drag.
+pub const MAX_STEP: f32 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Axis {
@@ -43,6 +46,8 @@ struct Start {
 pub struct Tracker {
     start: Option<Start>,
     last: (f32, f32),
+    /// True once the first move after the press has been swallowed.
+    rebased: bool,
 }
 
 impl Default for Tracker {
@@ -53,12 +58,15 @@ impl Default for Tracker {
 
 impl Tracker {
     pub const fn new() -> Self {
-        Tracker { start: None, last: (0.0, 0.0) }
+        Tracker { start: None, last: (0.0, 0.0), rebased: true }
     }
 
     pub fn down(&mut self, x: f32, y: f32) {
         self.start = Some(Start { x, y, at: Instant::now() });
         self.last = (x, y);
+        // The first move after a press re-bases the reference point instead of scrolling: a
+        // panel that wakes with a stale coordinate would otherwise throw the list a long way.
+        self.rebased = false;
     }
 
     pub fn active(&self) -> bool {
@@ -68,7 +76,25 @@ impl Tracker {
     /// Movement since the previous position, for dragging the content.
     pub fn moved(&mut self, x: f32, y: f32) -> (f32, f32) {
         let delta = (x - self.last.0, y - self.last.1);
+        if !self.rebased {
+            // Swallow the first move completely and treat the press itself as the origin.
+            self.rebased = true;
+            if let Some(s) = &mut self.start {
+                s.x = x;
+                s.y = y;
+            }
+            self.last = (x, y);
+            return (0.0, 0.0);
+        }
         self.last = (x, y);
+        // A single event that jumps further than any finger could is noise, not a drag.
+        if delta.0.abs() > MAX_STEP || delta.1.abs() > MAX_STEP {
+            if let Some(s) = &mut self.start {
+                s.x += delta.0;
+                s.y += delta.1;
+            }
+            return (0.0, 0.0);
+        }
         delta
     }
 
@@ -154,6 +180,32 @@ mod tests {
         assert!(t.scrolling());
         let (dx, dy) = t.moved(53.0, 340.0);
         assert_eq!((dx, dy), (0.0, 10.0));
+    }
+
+    #[test]
+    fn first_move_after_press_never_scrolls() {
+        let mut t = Tracker::new();
+        t.down(50.0, 300.0);
+        // A stale coordinate from the previous contact arrives as the first move.
+        let (dx, dy) = t.moved(50.0, 30.0);
+        assert_eq!((dx, dy), (0.0, 0.0), "the first move shifted the content");
+        assert_eq!(t.total(), (0.0, 0.0), "the origin should have re-based");
+        // From now on normal dragging works.
+        let (dx, dy) = t.moved(52.0, 40.0);
+        assert_eq!((dx, dy), (2.0, 10.0));
+    }
+
+    #[test]
+    fn a_single_event_jump_is_noise_not_a_drag() {
+        let mut t = Tracker::new();
+        t.down(160.0, 240.0);
+        t.moved(160.0, 238.0); // re-base
+        let (dx, dy) = t.moved(160.0, 0.0);
+        assert_eq!((dx, dy), (0.0, 0.0), "a screen-wide jump scrolled the list");
+        assert_eq!(t.total(), (0.0, 0.0), "the origin follows the noise instead");
+        // A plausible finger step still passes through.
+        let (dx, dy) = t.moved(160.0, 100.0);
+        assert_eq!((dx, dy), (0.0, 100.0));
     }
 
     #[test]

@@ -78,9 +78,9 @@ pub const MARGIN: f32 = 12.0;
 /// Inner card padding.
 pub const CARD_PAD: f32 = 12.0;
 /// Air between the app bar and the first content row, so a card never sits on the divider.
-pub const CONTENT_GAP_TOP: f32 = 4.0;
+pub const CONTENT_GAP_TOP: f32 = 8.0;
 /// Air between the last content row and the navigation bar, so the end of a list is reachable.
-pub const CONTENT_GAP_BOTTOM: f32 = 8.0;
+pub const CONTENT_GAP_BOTTOM: f32 = 10.0;
 
 /// First row of the scrollable area: below the app bar, with a few pixels to spare.
 pub const fn content_top() -> f32 {
@@ -140,9 +140,9 @@ mod tests {
         // The scrollable band starts below the app bar and ends above the navigation bar.
         assert!(content_top() > APP_BAR_H, "content touches the app bar divider");
         assert!(content_bottom() < crate::gfx::H as f32 - NAV_BAR_H, "content touches the nav bar");
-        assert_eq!(content_top(), 48.0);
-        assert_eq!(content_bottom(), 420.0);
-        assert_eq!(content_h(), 372.0);
+        assert_eq!(content_top(), 52.0);
+        assert_eq!(content_bottom(), 418.0);
+        assert_eq!(content_h(), 366.0);
         assert!(content_h() > 0.0);
         assert_eq!(content_w(), 296.0);
     }

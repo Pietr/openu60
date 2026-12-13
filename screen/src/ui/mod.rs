@@ -199,9 +199,9 @@ impl Panel {
                 self.swipe(dir);
                 None
             }
-            Gesture::Swipe { axis: Axis::Vertical, dir } => {
-                // A vertical flick moves by on_hand of a screen; the finger drag already did the rest.
-                self.scroll_mut().step(dir as f32 * 40.0);
+            Gesture::Swipe { axis: Axis::Vertical, dir: _ } => {
+                // The finger drag has already moved the list; adding a fling here would double
+                // count it and make a light touch jump the content.
                 None
             }
             Gesture::None => None,
