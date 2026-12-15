@@ -769,5 +769,6 @@
   "md.detail.mms": "MMS",
   "md.mms.empty": "Brak wiadomości MMS",
   "md.mms.delete": "Usuń MMS",
-  "md.splash.loading": "Uruchamianie panelu OpenU60…"
+  "md.splash.loading": "Uruchamianie panelu OpenU60…",
+  "md.settings.wake_home": "Powrót na Pulpit po uśpieniu"
 }

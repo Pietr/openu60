@@ -35,6 +35,7 @@ pub enum Action {
     AdblockClearAllow,
     AdblockSetSource(usize),
     ToggleWakeCover,
+    WakeHomeDelay(u32),
     ToggleBatteryPct,
     ToggleSpeedUnit,
     Reboot,

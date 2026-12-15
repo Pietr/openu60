@@ -229,6 +229,7 @@ struct App<'f> {
     view: View,
     menu: Menu,
     awake: bool,
+    slept_at: Option<Instant>,
     last_input: Instant,
     lang_hits: Hits,
     cover_hits: Vec<(Intent, [f32; 4])>,
@@ -414,8 +415,14 @@ impl<'f> App<'f> {
 
     fn wake(&mut self) {
         self.awake = true;
+        let slept_for = self.slept_at.take().map(|t| t.elapsed());
         data::AWAKE.store(true, std::sync::atomic::Ordering::Relaxed);
         data::REFRESH.store(true, std::sync::atomic::Ordering::SeqCst);
+        if self.settings.wake_home_secs > 0
+            && slept_for.is_some_and(|d| d >= Duration::from_secs(self.settings.wake_home_secs as u64))
+        {
+            self.panel.reset_home();
+        }
         if self.settings.wake_cover && self.lang_configured {
             self.view = View::Cover;
         }
@@ -425,6 +432,7 @@ impl<'f> App<'f> {
 
     fn sleep(&mut self) {
         self.awake = false;
+        self.slept_at = Some(Instant::now());
         data::AWAKE.store(false, std::sync::atomic::Ordering::Relaxed);
         self.menu = Menu::None;
         self.anim = None;
@@ -512,6 +520,7 @@ impl<'f> App<'f> {
             }
             Action::Timeout(t) => { self.settings.timeout_secs = t; self.save_settings(); }
             Action::ToggleWakeCover => { self.settings.wake_cover = !self.settings.wake_cover; self.save_settings(); }
+            Action::WakeHomeDelay(t) => { self.settings.wake_home_secs = t; self.save_settings(); }
             Action::ToggleBatteryPct => { self.settings.battery_pct = !self.settings.battery_pct; self.save_settings(); }
             Action::ToggleSpeedUnit => { self.settings.speed_bytes = !self.settings.speed_bytes; self.save_settings(); }
             Action::StockUi => self.exit = Some("stock"),
@@ -1058,7 +1067,7 @@ fn run() -> i32 {
         cached_status: Status::default(), cached_gen: 0, settings,
         settings_mtime: settings::mtime(&settings::path()), lang, lang_configured, pending_lang: lang, lang_mtime,
         view: initial_view, menu: Menu::None,
-        awake: true, last_input: Instant::now(), lang_hits: Hits::new(), cover_hits: Vec::new(), overlay_hits: Hits::new(),
+        awake: true, slept_at: None, last_input: Instant::now(), lang_hits: Hits::new(), cover_hits: Vec::new(), overlay_hits: Hits::new(),
         menu_hits: Vec::new(), touch_start: None, drag: (0.0, 0.0), anim: None, last_call: false, last_usb_prompt: None, last_unread: u32::MAX,
         presses: Presses { times: Vec::new(), sleep_eligible: false }, panel: ui::Panel::new(), exit: None,
     };

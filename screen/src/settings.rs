@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub const HOME: &str = "/data/openu60/screen";
 pub const TIMEOUTS: [u32; 4] = [30, 60, 120, 300];
+/// Sleep duration thresholds (seconds) after which unlocking resets the panel to Dashboard (0 = off).
+pub const WAKE_HOME_DELAYS: [u32; 4] = [0, 30, 60, 300];
 pub const THEMES: [(&str, &str); 4] = [("earth", "地球"), ("space", "深空"), ("aurora", "极光"), ("custom", "自定义")];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -15,6 +17,8 @@ pub struct Settings {
     pub theme: String,
     /// After waking, show the cover (true) or the page that was open.
     pub wake_cover: bool,
+    /// Reset active tab/detail back to Dashboard if the screen slept at least this many seconds (0 = off).
+    pub wake_home_secs: u32,
     pub battery_pct: bool,
     /// Speeds in bytes per second (MB/s) instead of bits (Mbps).
     pub speed_bytes: bool,
@@ -27,6 +31,7 @@ impl Default for Settings {
             timeout_secs: 120,
             theme: "earth".into(),
             wake_cover: true,
+            wake_home_secs: 30,
             battery_pct: false,
             speed_bytes: false,
         }
@@ -42,6 +47,9 @@ pub fn load() -> Settings {
     s.brightness = s.brightness.clamp(10, 255);
     if !TIMEOUTS.contains(&s.timeout_secs) {
         s.timeout_secs = 120;
+    }
+    if !WAKE_HOME_DELAYS.contains(&s.wake_home_secs) {
+        s.wake_home_secs = 30;
     }
     if !THEMES.iter().any(|(k, _)| *k == s.theme) {
         s.theme = "earth".into();

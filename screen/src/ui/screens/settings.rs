@@ -3,7 +3,7 @@
 use crate::gfx::{Align, Canvas, FontId};
 use crate::i18n::{tr, tr_args, Lang};
 use crate::pages::Action;
-use crate::settings::TIMEOUTS;
+use crate::settings::{TIMEOUTS, WAKE_HOME_DELAYS};
 use crate::ui::components::{self, Icon, Trailing};
 use crate::ui::navigation::{Detail, Intent};
 use crate::ui::screens::{Ctx, Out};
@@ -62,6 +62,17 @@ pub fn draw(c: &mut Canvas, ctx: &Ctx) -> Out {
         y += r[3] + space::X1;
     }
     y += space::X1;
+
+    // Reset to Dashboard after screen sleep threshold.
+    y = components::section_label(c, x, y + 10.0, tr(lang, "md.settings.wake_home")) + 2.0;
+    let hw = (w - space::X2 * (WAKE_HOME_DELAYS.len() as f32 - 1.0)) / WAKE_HOME_DELAYS.len() as f32;
+    for (i, &t) in WAKE_HOME_DELAYS.iter().enumerate() {
+        let cx = x + i as f32 * (hw + space::X2);
+        let lbl = if t == 0 { tr(lang, "common.off").to_string() } else { timeout_label(lang, t) };
+        let r = components::chip(c, cx, y, hw, 30.0, &lbl, set.wake_home_secs == t);
+        out.hit(Intent::Act(Action::WakeHomeDelay(t)), r);
+    }
+    y += 30.0 + space::X2;
 
     // Direct 3-way language selector.
     y = components::section_label(c, x, y + 10.0, tr(lang, "settings.language")) + 2.0;

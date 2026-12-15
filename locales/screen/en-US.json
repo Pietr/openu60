@@ -769,5 +769,6 @@
   "md.detail.mms": "MMS",
   "md.mms.empty": "No MMS messages",
   "md.mms.delete": "Delete MMS",
-  "md.splash.loading": "Opening OpenU60 panel…"
+  "md.splash.loading": "Opening OpenU60 panel…",
+  "md.settings.wake_home": "Reset to Home after sleep"
 }

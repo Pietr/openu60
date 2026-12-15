@@ -80,6 +80,12 @@ impl Panel {
         self.confirm = None;
     }
 
+    /// Resets navigation and scroll position to the root Dashboard tab.
+    pub fn reset_home(&mut self) {
+        self.scrolls[Tab::Dashboard.index()] = Scroll::new();
+        self.go(Tab::Dashboard, None);
+    }
+
     pub fn toast(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
     }
