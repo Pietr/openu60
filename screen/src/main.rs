@@ -31,40 +31,50 @@ const OPEN_REQUEST: &str = "/tmp/openu60-screen-open";
 /// Three short presses of the power key, each within this gap of the previous one, switch
 /// between the stock UI and ours. A single press sleeps/wakes our screen once it is clear no
 /// second press follows; a hold of `MENU_MS` opens the power menu.
-const PRESS_GAP_MS: u128 = 600;
+const PRESS_GAP_MS: u128 = 400;
 const SHORT_PRESS_MS: u64 = 800;
 const MENU_MS: u64 = 2000;
 
 /// Counts quick power-key presses.
 struct Presses {
     times: Vec<Instant>,
+    /// Only presses that started while the screen was already awake can put it back to sleep.
+    sleep_eligible: bool,
 }
 
 impl Presses {
-    /// Records a short press; true when it completes a triple press.
-    fn push(&mut self) -> bool {
+    /// Records a short press; returns `true` when it completes a triple press.
+    fn push(&mut self, was_awake: bool) -> bool {
         let now = Instant::now();
         if self.times.last().map(|t| now.duration_since(*t).as_millis() > PRESS_GAP_MS).unwrap_or(false) {
             self.times.clear();
         }
+        if self.times.is_empty() {
+            self.sleep_eligible = was_awake;
+        }
         self.times.push(now);
         if self.times.len() >= 3 {
             self.times.clear();
+            self.sleep_eligible = false;
             return true;
         }
         false
     }
 
-    fn has_pending(&self) -> bool {
-        !self.times.is_empty()
+    /// Remaining milliseconds until a single press settles (for tight event-loop wait).
+    fn until_settle_ms(&self) -> Option<u64> {
+        let last = self.times.last()?;
+        let elapsed = last.elapsed().as_millis();
+        Some(PRESS_GAP_MS.saturating_sub(elapsed) as u64)
     }
 
-    /// A lone press whose follow-up window has passed (taken once).
+    /// A lone press (from an awake screen) whose follow-up window has passed (taken once).
     fn settled_single(&mut self) -> bool {
         match self.times.last() {
             Some(t) if t.elapsed().as_millis() > PRESS_GAP_MS => {
-                let single = self.times.len() == 1;
+                let single = self.times.len() == 1 && self.sleep_eligible;
                 self.times.clear();
+                self.sleep_eligible = false;
                 single
             }
             _ => false,
@@ -147,14 +157,14 @@ fn watch() {
     log("watching the power key (press three times to open)");
     let exe = std::env::current_exe().unwrap_or_else(|_| format!("{HOME}/openu60-screen").into());
     let mut failures: Vec<Instant> = Vec::new();
-    let mut presses = Presses { times: Vec::new() };
+    let mut presses = Presses { times: Vec::new(), sleep_eligible: false };
     loop {
         let Ok(input::Event::Power(ms)) = rx.recv() else { continue };
         if std::path::Path::new(&format!("{HOME}/disabled")).exists() {
             continue;
         }
         // u64::MAX marks a request from the app; otherwise wait for the third quick press.
-        let open = ms == u64::MAX || (ms < SHORT_PRESS_MS && presses.push());
+        let open = ms == u64::MAX || (ms < SHORT_PRESS_MS && presses.push(false));
         if !open || uptime_secs() < 60.0 || stock_pid().is_none() {
             continue;
         }
@@ -914,10 +924,14 @@ impl<'f> App<'f> {
             }
             Power(ms) => {
                 if ms < SHORT_PRESS_MS {
-                    if self.presses.push() {
+                    let was_awake = self.awake;
+                    // Wake immediately on the first click when sleeping; triple-click exit still works.
+                    if !was_awake {
+                        self.wake();
+                    }
+                    if self.presses.push(was_awake) {
                         self.exit = Some("stock");
                     }
-                    // The single press is acted on later, once no second press followed.
                 } else if ms >= MENU_MS {
                     if !self.awake { self.wake(); }
                     self.menu = Menu::Power;
@@ -1004,59 +1018,6 @@ impl<'f> App<'f> {
     }
 }
 
-/// Draws `frame` under a black veil of `1 - level`, and sets the backlight to `level` of
-/// `bright`, stepping from `from` to `to` over `ms` milliseconds.
-fn fade(disp: &mut display::Display, fonts: &Fonts, frame: &Pixmap, from: f32, to: f32, bright: u8, ms: u64) {
-    let steps = (ms / 28).max(1);
-    let mut c = Canvas::new(fonts);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let e = 1.0 - (1.0 - t).powi(2);
-        let level = from + (to - from) * e;
-        c.pm.fill(tiny_skia::Color::TRANSPARENT);
-        c.pm.draw_pixmap(0, 0, frame.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        if level < 0.999 {
-            c.rect(0.0, 0.0, 320.0, 480.0, Rgba(0, 0, 0, ((1.0 - level) * 255.0) as u8));
-        }
-        let _ = disp.present(&c);
-        display::set_backlight(((bright as f32) * level.max(0.0)).round().max(if level > 0.0 { 1.0 } else { 0.0 }) as u8);
-        std::thread::sleep(Duration::from_millis(28));
-    }
-}
-
-/// Opening animation: draws the Material Design 3 splash frame and cross-fades cleanly into the
-/// first lock screen frame without leaving the dark MD3 surface palette.
-fn splash(disp: &mut display::Display, fonts: &Fonts, bright: u8, lang: Lang, first: &Pixmap) {
-    let total = 780u128;
-    let start = Instant::now();
-    let mut c = Canvas::new(fonts);
-    loop {
-        let ms = start.elapsed().as_millis();
-        let t = (ms as f32 / total as f32).min(1.0);
-        c.pm.fill(tiny_skia::Color::TRANSPARENT);
-        ui::screens::cover::draw_splash(&mut c, lang, t);
-        let _ = disp.present(&c);
-        display::set_backlight(((bright as f32) * (0.20 + 0.80 * t)).round() as u8);
-        if t >= 1.0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(24));
-    }
-    std::thread::sleep(Duration::from_millis(120));
-    // Cross-fade from the MD3 splash into the lock screen on the exact same dark surface.
-    let mut splash_end = Canvas::new(fonts);
-    ui::screens::cover::draw_splash(&mut splash_end, lang, 1.0);
-    for i in 0..=7 {
-        let a = i as f32 / 7.0;
-        c.pm.fill(tiny_skia::Color::TRANSPARENT);
-        c.pm.draw_pixmap(0, 0, splash_end.pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        let paint = PixmapPaint { opacity: a, ..Default::default() };
-        c.pm.draw_pixmap(0, 0, first.as_ref(), &paint, Transform::identity(), None);
-        let _ = disp.present(&c);
-        std::thread::sleep(Duration::from_millis(24));
-    }
-}
-
 fn run() -> i32 {
     let t0 = Instant::now();
     unsafe {
@@ -1099,7 +1060,7 @@ fn run() -> i32 {
         view: initial_view, menu: Menu::None,
         awake: true, last_input: Instant::now(), lang_hits: Hits::new(), cover_hits: Vec::new(), overlay_hits: Hits::new(),
         menu_hits: Vec::new(), touch_start: None, drag: (0.0, 0.0), anim: None, last_call: false, last_usb_prompt: None, last_unread: u32::MAX,
-        presses: Presses { times: Vec::new() }, panel: ui::Panel::new(), exit: None,
+        presses: Presses { times: Vec::new(), sleep_eligible: false }, panel: ui::Panel::new(), exit: None,
     };
     let first = app.frame();
     log(format!("first frame ready at {} ms", t0.elapsed().as_millis()));
@@ -1117,15 +1078,12 @@ fn run() -> i32 {
         }
     }
     let Some(mut disp) = disp else { start_stock(); return 4; };
-    // A black frame first: the panel shows it while the modeset settles.
-    let black = Canvas::new(&fonts);
-    if let Err(e) = disp.present(&black) {
+    if let Err(e) = disp.present(&first) {
         log(format!("first frame: {e}"));
         drop(disp);
         start_stock();
         return 5;
     }
-    splash(&mut disp, &fonts, app.settings.brightness, app.lang, &first.pm);
     display::set_backlight(app.settings.brightness);
     log(format!("screen is ours at {} ms", t0.elapsed().as_millis()));
 
@@ -1137,13 +1095,14 @@ fn run() -> i32 {
     let mut last_reload = Instant::now();
     let mut last_sms: Option<Instant> = None;
     let mut was_awake = true;
-    let mut last_frame: Option<Pixmap> = None;
     while !STOP.load(Ordering::SeqCst) && app.exit.is_none() {
         let mut dirty = false;
         let busy = app.touch_start.is_some() || app.anim.is_some();
         let wait_ms = if busy {
             12
-        } else if app.awake || app.presses.has_pending() {
+        } else if let Some(rem) = app.presses.until_settle_ms() {
+            rem.clamp(15, 200)
+        } else if app.awake {
             200
         } else {
             1500
@@ -1206,17 +1165,19 @@ fn run() -> i32 {
         if app.awake && !op_busy && app.last_input.elapsed() > Duration::from_secs(app.settings.timeout_secs as u64) {
             app.sleep();
         }
-        // Screen on/off: fade the content and ramp the backlight instead of switching hard.
+        // Instant screen on/off without slow frame-by-frame fade animations.
         if was_awake && !app.awake {
-            if let Some(f) = &last_frame {
-                fade(&mut disp, &fonts, f, 1.0, 0.0, app.settings.brightness, 260);
-            }
             display::set_backlight(0);
+            dirty = false;
         } else if !was_awake && app.awake {
             let c = app.frame();
-            fade(&mut disp, &fonts, &c.pm, 0.0, 1.0, app.settings.brightness, 300);
-            last_frame = Some(c.pm);
+            if let Err(e) = disp.present(&c) {
+                log(format!("present: {e}"));
+                break;
+            }
+            display::set_backlight(app.settings.brightness);
             last_draw = Instant::now();
+            dirty = false;
         }
         if app.status.lock().unwrap().t9.tick_commit() {
             data::bump_gen();
@@ -1230,18 +1191,14 @@ fn run() -> i32 {
                 log(format!("present: {e}"));
                 break;
             }
-            last_frame = Some(c.pm);
             last_draw = Instant::now();
         }
     }
     let action = app.exit.unwrap_or("stock");
     log(format!("leaving ({action})"));
-    // A last Material Design frame tells the user what is happening while the stock UI starts.
+    // Present the Material Design exit card directly while the stock UI or power action starts.
     let mut c = Canvas::new(&fonts);
     ui::screens::cover::draw_exit(&mut c, app.lang, action);
-    if let Some(f) = &last_frame {
-        fade(&mut disp, &fonts, f, 1.0, 0.35, app.settings.brightness, 220);
-    }
     let _ = disp.present(&c);
     drop(disp);
     if action == "reboot" {
