@@ -134,12 +134,16 @@ impl Fonts {
         font.as_scaled(em_scale(font, size)).h_advance(font.glyph_id(ch))
     }
 
-    fn glyph(&self, id: FontId, ch: char, size: f32) -> (Metrics, Vec<u8>) {
+    pub fn with_glyph(&self, id: FontId, ch: char, size: f32, f: impl FnOnce(&Metrics, &[u8])) {
         use ab_glyph::Font;
         let (font, real) = self.font(id, ch);
         let key = (real, ch, (size * 4.0) as u32);
-        if let Some(g) = self.cache.borrow().get(&key) {
-            return g.clone();
+        {
+            let cache = self.cache.borrow();
+            if let Some((m, bmp)) = cache.get(&key) {
+                f(m, bmp);
+                return;
+            }
         }
         let advance = self.advance(id, ch, size);
         let glyph = font.glyph_id(ch).with_scale_and_position(em_scale(font, size), ab_glyph::point(0.0, 0.0));
@@ -158,16 +162,26 @@ impl Fonts {
             }
             None => (Metrics { xmin: 0, ymin: 0, width: 0, height: 0, advance_width: advance }, Vec::new()),
         };
+        f(&out.0, &out.1);
         let mut cache = self.cache.borrow_mut();
         if cache.len() > 4000 {
             cache.clear();
         }
-        cache.insert(key, out.clone());
-        out
+        cache.insert(key, out);
     }
 
     pub fn measure(&self, id: FontId, s: &str, size: f32) -> f32 {
-        s.chars().map(|c| self.advance(id, c, size)).sum()
+        let mut total = 0.0f32;
+        for ch in s.chars() {
+            let (_, real) = self.font(id, ch);
+            let key = (real, ch, (size * 4.0) as u32);
+            if let Some((m, _)) = self.cache.borrow().get(&key) {
+                total += m.advance_width;
+            } else {
+                total += self.advance(id, ch, size);
+            }
+        }
+        total
     }
 }
 
@@ -283,20 +297,24 @@ impl<'f> Canvas<'f> {
 
     /// Text with its baseline at `y`; returns the advance width.
     pub fn text(&mut self, font: FontId, s: &str, x: f32, y: f32, size: f32, c: Rgba, align: Align) -> f32 {
-        let width = self.fonts.measure(font, s, size);
+        let width = if align == Align::Left { 0.0 } else { self.fonts.measure(font, s, size) };
         let mut pen = match align {
             Align::Left => x,
             Align::Center => x - width / 2.0,
             Align::Right => x - width,
         };
+        let start = pen;
         for ch in s.chars() {
-            let (m, bmp) = self.fonts.glyph(font, ch, size);
-            let gx = (pen + m.xmin as f32).round() as i32;
-            let gy = (y - m.height as f32 - m.ymin as f32).round() as i32;
-            self.blit_mask(gx, gy, m.width, m.height, &bmp, c);
-            pen += m.advance_width;
+            let mut adv = 0.0f32;
+            self.fonts.with_glyph(font, ch, size, |m, bmp| {
+                let gx = (pen + m.xmin as f32).round() as i32;
+                let gy = (y - m.height as f32 - m.ymin as f32).round() as i32;
+                self.blit_mask(gx, gy, m.width, m.height, bmp, c);
+                adv = m.advance_width;
+            });
+            pen += adv;
         }
-        width
+        pen - start
     }
 
     fn blit_mask(&mut self, x0: i32, y0: i32, w: usize, h: usize, mask: &[u8], c: Rgba) {
@@ -426,14 +444,36 @@ impl<'f> Canvas<'f> {
     /// upside down).
     pub fn to_rgb565(&self, out: &mut [u8], pitch: usize, rotate: bool) {
         let src = self.pm.data();
-        for y in 0..H as usize {
-            for x in 0..W as usize {
-                let (sx, sy) = if rotate { (W as usize - 1 - x, H as usize - 1 - y) } else { (x, y) };
-                let i = (sy * W as usize + sx) * 4;
-                let (r, g, b) = (src[i] as u16, src[i + 1] as u16, src[i + 2] as u16);
-                let v = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
-                let o = y * pitch + x * 2;
-                out[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w = W as usize;
+        let h = H as usize;
+        if rotate {
+            for y in 0..h {
+                let sy = h - 1 - y;
+                let row_out = &mut out[y * pitch..y * pitch + w * 2];
+                let row_src = &src[sy * w * 4..(sy + 1) * w * 4];
+                for x in 0..w {
+                    let si = (w - 1 - x) * 4;
+                    let v = ((row_src[si] as u16 & 0xf8) << 8)
+                        | ((row_src[si + 1] as u16 & 0xfc) << 3)
+                        | (row_src[si + 2] as u16 >> 3);
+                    let oi = x * 2;
+                    row_out[oi] = v as u8;
+                    row_out[oi + 1] = (v >> 8) as u8;
+                }
+            }
+        } else {
+            for y in 0..h {
+                let row_out = &mut out[y * pitch..y * pitch + w * 2];
+                let row_src = &src[y * w * 4..(y + 1) * w * 4];
+                for x in 0..w {
+                    let si = x * 4;
+                    let v = ((row_src[si] as u16 & 0xf8) << 8)
+                        | ((row_src[si + 1] as u16 & 0xfc) << 3)
+                        | (row_src[si + 2] as u16 >> 3);
+                    let oi = x * 2;
+                    row_out[oi] = v as u8;
+                    row_out[oi + 1] = (v >> 8) as u8;
+                }
             }
         }
     }
@@ -448,8 +488,9 @@ mod tests {
         let fonts = Fonts::load(FALLBACK_FONT, FALLBACK_FONT).expect("embedded fallback font loads");
         for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars() {
             assert!(fonts.has_glyph(FontId::Sans, ch), "missing Polish glyph: {ch}");
-            let (m, mask) = fonts.glyph(FontId::Sans, ch, 14.0);
-            assert!(m.width > 0 && m.height > 0 && !mask.is_empty(), "empty bitmap for {ch}");
+            fonts.with_glyph(FontId::Sans, ch, 14.0, |m, mask| {
+                assert!(m.width > 0 && m.height > 0 && !mask.is_empty(), "empty bitmap for {ch}");
+            });
         }
     }
 }
