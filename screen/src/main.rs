@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use openu60_screen::gfx::{palette, Align, Canvas, FontId, Fonts, Rgba};
+use openu60_screen::gfx::{Align, Canvas, FontId, Fonts, Rgba};
 use openu60_screen::i18n::{self, tr, tr_args, Lang};
 use openu60_screen::model::Status;
 use openu60_screen::pages::{Action, Hits};
@@ -1024,47 +1024,36 @@ fn fade(disp: &mut display::Display, fonts: &Fonts, frame: &Pixmap, from: f32, t
     }
 }
 
-/// Opening animation: the wallpaper rises out of black while a ring of light draws around
-/// the OpenU60 name, then hands over to the first real frame.
-fn splash(disp: &mut display::Display, fonts: &Fonts, wall: &Pixmap, bright: u8, lang: Lang, first: &Pixmap) {
-    let total = 900u128;
+/// Opening animation: draws the Material Design 3 splash frame and cross-fades cleanly into the
+/// first lock screen frame without leaving the dark MD3 surface palette.
+fn splash(disp: &mut display::Display, fonts: &Fonts, bright: u8, lang: Lang, first: &Pixmap) {
+    let total = 780u128;
     let start = Instant::now();
     let mut c = Canvas::new(fonts);
     loop {
         let ms = start.elapsed().as_millis();
         let t = (ms as f32 / total as f32).min(1.0);
-        let e = 1.0 - (1.0 - t).powi(3);
         c.pm.fill(tiny_skia::Color::TRANSPARENT);
-        c.pm.draw_pixmap(0, 0, wall.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        c.rect(0.0, 0.0, 320.0, 480.0, Rgba(0, 0, 0, (255.0 * (1.0 - 0.55 * e)) as u8));
-        // Ring sweeping clockwise, with a soft halo.
-        let r = 54.0 + 6.0 * e;
-        c.circle(160.0, 210.0, r + 18.0, palette::BLUE.alpha(0.10 * e));
-        c.ring(160.0, 210.0, r, 4.0, e, palette::SKY, palette::PURPLE);
-        let size = 26.0 + 6.0 * e;
-        let brand = if lang == Lang::ZhCn { "SIM 随行" } else { "OpenU60" };
-        c.text(FontId::Sans, brand, 160.0, 220.0, size, palette::WHITE.alpha(e), Align::Center);
-        c.text(FontId::Sans, "U60 Pro", 160.0, 300.0, 12.0, palette::DIM.alpha(e * 0.9), Align::Center);
+        ui::screens::cover::draw_splash(&mut c, lang, t);
         let _ = disp.present(&c);
-        display::set_backlight(((bright as f32) * (0.15 + 0.85 * e)).round() as u8);
+        display::set_backlight(((bright as f32) * (0.20 + 0.80 * t)).round() as u8);
         if t >= 1.0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(24));
     }
-    std::thread::sleep(Duration::from_millis(180));
-    // Cross-fade from the splash into the cover.
+    std::thread::sleep(Duration::from_millis(120));
+    // Cross-fade from the MD3 splash into the lock screen on the exact same dark surface.
     let mut splash_end = Canvas::new(fonts);
-    splash_end.pm.draw_pixmap(0, 0, wall.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    splash_end.rect(0.0, 0.0, 320.0, 480.0, Rgba(0, 0, 0, 115));
-    for i in 0..=8 {
-        let a = i as f32 / 8.0;
+    ui::screens::cover::draw_splash(&mut splash_end, lang, 1.0);
+    for i in 0..=7 {
+        let a = i as f32 / 7.0;
         c.pm.fill(tiny_skia::Color::TRANSPARENT);
         c.pm.draw_pixmap(0, 0, splash_end.pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         let paint = PixmapPaint { opacity: a, ..Default::default() };
         c.pm.draw_pixmap(0, 0, first.as_ref(), &paint, Transform::identity(), None);
         let _ = disp.present(&c);
-        std::thread::sleep(Duration::from_millis(26));
+        std::thread::sleep(Duration::from_millis(24));
     }
 }
 
@@ -1136,7 +1125,7 @@ fn run() -> i32 {
         start_stock();
         return 5;
     }
-    splash(&mut disp, &fonts, &app.wall, app.settings.brightness, app.lang, &first.pm);
+    splash(&mut disp, &fonts, app.settings.brightness, app.lang, &first.pm);
     display::set_backlight(app.settings.brightness);
     log(format!("screen is ours at {} ms", t0.elapsed().as_millis()));
 
@@ -1247,15 +1236,9 @@ fn run() -> i32 {
     }
     let action = app.exit.unwrap_or("stock");
     log(format!("leaving ({action})"));
-    // A last frame tells the user what is happening while the stock UI starts.
+    // A last Material Design frame tells the user what is happening while the stock UI starts.
     let mut c = Canvas::new(&fonts);
-    c.pm.draw_pixmap(0, 0, app.wall.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    let msg = match action {
-        "reboot" => tr(app.lang, "exit.reboot"),
-        "poweroff" => tr(app.lang, "exit.poweroff"),
-        _ => tr(app.lang, "exit.stock"),
-    };
-    c.text(FontId::Sans, msg, 160.0, 250.0, 15.0, palette::TEXT, Align::Center);
+    ui::screens::cover::draw_exit(&mut c, app.lang, action);
     if let Some(f) = &last_frame {
         fade(&mut disp, &fonts, f, 1.0, 0.35, app.settings.brightness, 220);
     }

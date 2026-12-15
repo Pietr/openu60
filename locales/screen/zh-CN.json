@@ -768,5 +768,6 @@
   "md.dialer.vonr_note": "实验性 5G 语音",
   "md.detail.mms": "彩信",
   "md.mms.empty": "暂无彩信",
-  "md.mms.delete": "删除彩信"
+  "md.mms.delete": "删除彩信",
+  "md.splash.loading": "正在启动 OpenU60 面板…"
 }

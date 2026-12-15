@@ -376,4 +376,21 @@ mod tests {
         let mut c2 = Canvas::new(&fonts);
         assert!(details::draw(&mut c2, &ctx(&s, &set), Detail::Operators).height > 0.0);
     }
+
+    #[test]
+    fn splash_and_exit_draw_in_every_language() {
+        use crate::i18n::Lang;
+
+        let fonts = fonts();
+        for lang in Lang::ALL {
+            for p in [0.0f32, 0.5, 1.0] {
+                let mut c = Canvas::new(&fonts);
+                cover::draw_splash(&mut c, lang, p);
+            }
+            for act in ["stock", "reboot", "poweroff"] {
+                let mut c = Canvas::new(&fonts);
+                cover::draw_exit(&mut c, lang, act);
+            }
+        }
+    }
 }

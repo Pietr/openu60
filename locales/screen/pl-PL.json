@@ -768,5 +768,6 @@
   "md.dialer.vonr_note": "Eksperymentalne połączenia 5G",
   "md.detail.mms": "MMS",
   "md.mms.empty": "Brak wiadomości MMS",
-  "md.mms.delete": "Usuń MMS"
+  "md.mms.delete": "Usuń MMS",
+  "md.splash.loading": "Uruchamianie panelu OpenU60…"
 }

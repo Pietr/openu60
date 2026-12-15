@@ -234,3 +234,65 @@ pub fn draw(c: &mut Canvas, s: &Status) -> Out {
     out.height = 480.0;
     out
 }
+
+/// Material Design 3 splash/loading screen shown after triple-pressing the power key.
+pub fn draw_splash(c: &mut Canvas, lang: crate::i18n::Lang, progress: f32) {
+    let t = progress.clamp(0.0, 1.0);
+    let e = 1.0 - (1.0 - t).powi(3);
+    components::background(c);
+
+    let cx = W as f32 / 2.0;
+    let cy = 198.0;
+
+    // Tonal halo matching the MD3 Lock Screen.
+    c.circle(cx, cy, 94.0, color::PRIMARY_CONTAINER.alpha(0.24 * e));
+    c.circle(cx, cy, 56.0, color::SURFACE_CONTAINER);
+    c.ring(cx, cy, 56.0, 4.5, 1.0, color::SURFACE_HIGH, color::SURFACE_HIGH);
+    c.ring(cx, cy, 56.0, 4.5, e.max(0.02), color::PRIMARY, color::TERTIARY);
+
+    let brand = if lang == crate::i18n::Lang::ZhCn { "SIM 随行" } else { "OpenU60" };
+    c.text(FontId::Sans, brand, cx, cy + 7.0, 22.0 + 3.0 * e, color::ON_SURFACE.alpha(0.35 + 0.65 * e), Align::Center);
+
+    // Device pill below the ring.
+    let pill_w = 132.0;
+    let pill_x = cx - pill_w / 2.0;
+    let pill_y = 280.0;
+    c.rrect(pill_x, pill_y, pill_w, 26.0, shape::FULL, color::SURFACE_HIGH);
+    c.stroke_path(&crate::gfx::rounded_rect(pill_x + 0.5, pill_y + 0.5, pill_w - 1.0, 25.0, shape::FULL), color::OUTLINE_VARIANT, 1.0);
+    c.text(FontId::Sans, "ZTE U60 Pro", cx, pill_y + 17.0, type_scale::LABEL, color::PRIMARY, Align::Center);
+
+    // Bottom status card with linear progress bar.
+    let w = theme::content_w() - 32.0;
+    let bx = (W as f32 - w) / 2.0;
+    let by = 376.0;
+    components::card(c, bx, by, w, 54.0);
+    let lbl = components::ellipsize(c, FontId::Sans, tr(lang, "md.splash.loading"), type_scale::LABEL, w - 28.0);
+    c.text(FontId::Sans, &lbl, cx, by + 22.0, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Center);
+    components::progress(c, bx + 18.0, by + 35.0, w - 36.0, 5.0, e, color::PRIMARY);
+}
+
+/// Material Design 3 exit screen shown when returning to the stock UI, rebooting or powering off.
+pub fn draw_exit(c: &mut Canvas, lang: crate::i18n::Lang, action: &str) {
+    components::background(c);
+    let cx = W as f32 / 2.0;
+
+    let (halo, icon_bg, icon_fg, icon, msg_key) = match action {
+        "poweroff" => (color::ERROR_CONTAINER, color::ERROR_CONTAINER, color::ERROR, Icon::Power, "exit.poweroff"),
+        "reboot" => (color::WARNING_CONTAINER, color::WARNING_CONTAINER, color::WARNING, Icon::Refresh, "exit.reboot"),
+        _ => (color::PRIMARY_CONTAINER, color::PRIMARY_CONTAINER, color::PRIMARY, Icon::Layers, "exit.stock"),
+    };
+
+    c.circle(cx, 236.0, 108.0, halo.alpha(0.18));
+    let x = theme::MARGIN + 16.0;
+    let w = theme::content_w() - 32.0;
+    let y = 156.0;
+    let h = 158.0;
+    components::hero_card(c, x, y, w, h);
+
+    c.circle(cx, y + 48.0, 24.0, icon_bg);
+    components::draw_icon(c, cx, y + 48.0, 22.0, icon, icon_fg);
+    c.text(FontId::Sans, "OpenU60 · U60 Pro", cx, y + 96.0, type_scale::TITLE, color::ON_SURFACE, Align::Center);
+    let msg = components::ellipsize(c, FontId::Sans, tr(lang, msg_key), type_scale::BODY, w - 28.0);
+    c.text(FontId::Sans, &msg, cx, y + 118.0, type_scale::BODY, color::ON_SURFACE_VARIANT, Align::Center);
+    components::progress(c, x + 28.0, y + 136.0, w - 56.0, 4.0, 1.0, icon_fg);
+}
