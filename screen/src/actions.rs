@@ -1,9 +1,11 @@
 //! Runs what a tap asked for against zte-agent, off the UI thread, then asks the data
 //! thread to refresh at once and shows the outcome as a toast.
 
+use std::collections::{HashMap, HashSet};
+use std::mem::{discriminant, Discriminant};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -161,13 +163,240 @@ fn apply_stk_resp(st: &mut crate::model::StkState, v: &Value, default_title: &st
     }
 }
 
-pub fn run(action: Action, status: Arc<Mutex<Status>>) {
+const COOLDOWN_STANDARD: Duration = Duration::from_millis(700);
+const COOLDOWN_HEAVY: Duration = Duration::from_millis(1500);
+const MAX_QUEUED: usize = 6;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ActionKey(Discriminant<Action>, String);
+
+fn action_key(a: &Action) -> ActionKey {
+    let sub = match a {
+        Action::SetMode(m) => m.clone(),
+        Action::NetworkMode(m) => m.clone(),
+        Action::BandLockTab(nr) | Action::BandSelectAll(nr) | Action::BandSelectClear(nr) | Action::BandApply(nr) => {
+            if *nr { "nr".into() } else { "lte".into() }
+        }
+        Action::WifiRadioToggle(is_5g)
+        | Action::WifiChannel(is_5g, _)
+        | Action::WifiTxPower(is_5g, _)
+        | Action::WifiWidth(is_5g, _)
+        | Action::WifiEnc(is_5g, _)
+        | Action::WifiHiddenToggle(is_5g)
+        | Action::WifiSetSsid(is_5g, _)
+        | Action::WifiSetKey(is_5g, _) => {
+            if *is_5g { "5g".into() } else { "2g".into() }
+        }
+        Action::AdblockRemoveAllow(d) => d.clone(),
+        Action::SchedulerToggle(id, _) | Action::SchedulerDelete(id) | Action::PortFwdDelete(id) | Action::RouterDomainFilterDel(id) => id.clone(),
+        Action::SmsForwardRuleToggle(id, _) | Action::SmsFwdRuleDelete(id) | Action::MmsRetry(id) | Action::MmsDelete(id) => id.to_string(),
+        _ => String::new(),
+    };
+    ActionKey(discriminant(a), sub)
+}
+
+/// Returns `None` when rapid repeated taps should queue without cooldown (e.g. DTMF digits).
+fn action_cooldown(a: &Action) -> Option<Duration> {
+    match a {
+        Action::CallDtmf(_) | Action::SmsMarkRead(_) => None,
+        Action::SetMode(_)
+        | Action::RelayScan
+        | Action::RelayJoin(..)
+        | Action::RelayDisconnect
+        | Action::RelayJoinWithPsk(..)
+        | Action::ModemDataToggle
+        | Action::AirplaneToggle
+        | Action::RoamToggle
+        | Action::NetworkMode(_)
+        | Action::OperatorScan
+        | Action::OperatorRegister(..)
+        | Action::OperatorAuto
+        | Action::BandApply(_)
+        | Action::CellBandReset
+        | Action::CellLockLteDraft
+        | Action::CellLockNrDraft
+        | Action::CellLockNeighbor(..)
+        | Action::CellLockReset
+        | Action::WifiMasterToggle
+        | Action::WifiRadioToggle(_)
+        | Action::WifiGuestToggle
+        | Action::WifiTxPower(..)
+        | Action::WifiChannel(..)
+        | Action::WifiWidth(..)
+        | Action::WifiEnc(..)
+        | Action::WifiHiddenToggle(_)
+        | Action::Wifi7Toggle
+        | Action::WifiSetSsid(..)
+        | Action::WifiSetKey(..)
+        | Action::AdblockToggle
+        | Action::AdblockUpdate
+        | Action::DohToggle
+        | Action::TailscaleToggle
+        | Action::TailscaleLoginUrl
+        | Action::TailscaleLogout
+        | Action::MihomoStart
+        | Action::MihomoStop
+        | Action::MihomoRestart
+        | Action::MihomoPanic
+        | Action::MihomoSetMode(_)
+        | Action::SpeedtestStart
+        | Action::SpeedtestStop
+        | Action::LanSpeedRun
+        | Action::UpdateCheck
+        | Action::UpdateApply
+        | Action::Reboot
+        | Action::PowerOff
+        | Action::FactoryReset
+        | Action::AtRun(_) => Some(COOLDOWN_HEAVY),
+        _ => Some(COOLDOWN_STANDARD),
+    }
+}
+
+fn is_heavy_action(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::RelayScan
+            | Action::OperatorScan
+            | Action::OperatorRegister(..)
+            | Action::OperatorAuto
+            | Action::LanSpeedRun
+            | Action::LanPingRun
+            | Action::AtRun(_)
+            | Action::UpdateCheck
+            | Action::UpdateApply
+    )
+}
+
+struct ActionGate {
+    in_flight: HashSet<ActionKey>,
+    last_done: HashMap<ActionKey, Instant>,
+    queued_len: usize,
+}
+
+impl ActionGate {
+    fn new() -> Self {
+        Self { in_flight: HashSet::new(), last_done: HashMap::new(), queued_len: 0 }
+    }
+
+    fn try_enqueue(&mut self, key: &ActionKey, cooldown: Option<Duration>, now: Instant) -> bool {
+        if self.queued_len >= MAX_QUEUED {
+            return false;
+        }
+        if let Some(cd) = cooldown {
+            if self.in_flight.contains(key) {
+                return false;
+            }
+            if self.last_done.get(key).is_some_and(|t| now.saturating_duration_since(*t) < cd) {
+                return false;
+            }
+            self.in_flight.insert(key.clone());
+        }
+        self.queued_len += 1;
+        true
+    }
+
+    fn cancel_queued(&mut self, key: &ActionKey, tracked: bool) {
+        self.queued_len = self.queued_len.saturating_sub(1);
+        if tracked {
+            self.in_flight.remove(key);
+        }
+    }
+
+    fn mark_started(&mut self) {
+        self.queued_len = self.queued_len.saturating_sub(1);
+    }
+
+    fn mark_finished(&mut self, key: &ActionKey, tracked: bool, now: Instant) {
+        if !tracked {
+            return;
+        }
+        self.in_flight.remove(key);
+        if self.last_done.len() > 64 {
+            self.last_done.retain(|_, t| now.saturating_duration_since(*t) < Duration::from_secs(10));
+        }
+        self.last_done.insert(key.clone(), now);
+    }
+}
+
+struct ActionJob {
+    action: Action,
+    status: Arc<Mutex<Status>>,
+    key: ActionKey,
+    tracked: bool,
+}
+
+struct FinishGuard {
+    key: ActionKey,
+    tracked: bool,
+}
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        gate().lock().unwrap().mark_finished(&self.key, self.tracked, Instant::now());
+        bump_gen();
+        REFRESH.store(true, Ordering::SeqCst);
+    }
+}
+
+fn gate() -> &'static Mutex<ActionGate> {
+    static GATE: OnceLock<Mutex<ActionGate>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(ActionGate::new()))
+}
+
+fn spawn_worker(rx: mpsc::Receiver<ActionJob>) {
     std::thread::spawn(move || {
         let mut api = Api::new();
-        let snapshot = status.lock().unwrap().clone();
-        let lang = snapshot.lang;
-        let fail = tr(lang, "toast.fail");
-        let msg = match action {
+        while let Ok(job) = rx.recv() {
+            gate().lock().unwrap().mark_started();
+            let _guard = FinishGuard { key: job.key, tracked: job.tracked };
+            execute_action(&mut api, job.action, &job.status);
+        }
+    });
+}
+
+fn fast_tx() -> &'static mpsc::SyncSender<ActionJob> {
+    static TX: OnceLock<mpsc::SyncSender<ActionJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED);
+        spawn_worker(rx);
+        tx
+    })
+}
+
+fn slow_tx() -> &'static mpsc::SyncSender<ActionJob> {
+    static TX: OnceLock<mpsc::SyncSender<ActionJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel(MAX_QUEUED);
+        spawn_worker(rx);
+        tx
+    })
+}
+
+/// Queues a router action through a serialized FIFO worker with per-action spam protection:
+/// duplicate taps while an identical action is in flight or inside its cooldown window are dropped.
+pub fn run(action: Action, status: Arc<Mutex<Status>>) {
+    let key = action_key(&action);
+    let cd = action_cooldown(&action);
+    let tracked = cd.is_some();
+    let heavy = is_heavy_action(&action);
+    {
+        let mut g = gate().lock().unwrap();
+        if !g.try_enqueue(&key, cd, Instant::now()) {
+            return;
+        }
+    }
+    let job = ActionJob { action, status, key: key.clone(), tracked };
+    let tx = if heavy { slow_tx() } else { fast_tx() };
+    if tx.try_send(job).is_err() {
+        gate().lock().unwrap().cancel_queued(&key, tracked);
+    }
+}
+
+fn execute_action(mut api: &mut Api, action: Action, status: &Arc<Mutex<Status>>) {
+    let snapshot = status.lock().unwrap().clone();
+    let lang = snapshot.lang;
+    let fail = tr(lang, "toast.fail");
+    let msg = match action {
             Action::SetMode(mode) => {
                 if mode == "hotspot" {
                     result(api.send("PUT", "/api/wifi/wan/mode", json!({"mode": "hotspot"})), tr(lang, "toast.mode.hotspot"), fail)
@@ -1941,10 +2170,59 @@ pub fn run(action: Action, status: Arc<Mutex<Status>>) {
             }
             _ => String::new(),
         };
-        if !msg.is_empty() {
-            toast(&status, msg);
+    if !msg.is_empty() {
+        toast(status, msg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_gate_blocks_in_flight_and_cooldown_duplicates() {
+        let mut g = ActionGate::new();
+        let k = action_key(&Action::ModemDataToggle);
+        let cd = action_cooldown(&Action::ModemDataToggle);
+        let t0 = Instant::now();
+
+        assert!(g.try_enqueue(&k, cd, t0));
+        // Duplicate while still queued / in-flight is rejected.
+        assert!(!g.try_enqueue(&k, cd, t0 + Duration::from_millis(50)));
+
+        g.mark_started();
+        // Still rejected while running before mark_finished.
+        assert!(!g.try_enqueue(&k, cd, t0 + Duration::from_millis(100)));
+
+        let t_fin = t0 + Duration::from_millis(200);
+        g.mark_finished(&k, true, t_fin);
+        // Inside 1500ms cooldown -> blocked.
+        assert!(!g.try_enqueue(&k, cd, t_fin + Duration::from_millis(300)));
+        // Past cooldown -> accepted again.
+        assert!(g.try_enqueue(&k, cd, t_fin + Duration::from_millis(1600)));
+    }
+
+    #[test]
+    fn dtmf_queues_without_cooldown_and_respects_max_queued() {
+        let mut g = ActionGate::new();
+        let k = action_key(&Action::CallDtmf('1'));
+        let cd = action_cooldown(&Action::CallDtmf('1'));
+        assert!(cd.is_none());
+        let t0 = Instant::now();
+        for _ in 0..MAX_QUEUED {
+            assert!(g.try_enqueue(&k, cd, t0));
         }
-        bump_gen();
-        REFRESH.store(true, Ordering::SeqCst);
-    });
+        assert!(!g.try_enqueue(&k, cd, t0), "queue cap protects worker");
+    }
+
+    #[test]
+    fn distinct_target_ids_do_not_block_each_other() {
+        let mut g = ActionGate::new();
+        let k1 = action_key(&Action::SchedulerToggle("job1".into(), true));
+        let k2 = action_key(&Action::SchedulerToggle("job2".into(), true));
+        let cd = action_cooldown(&Action::SchedulerToggle("job1".into(), true));
+        let t0 = Instant::now();
+        assert!(g.try_enqueue(&k1, cd, t0));
+        assert!(g.try_enqueue(&k2, cd, t0));
+    }
 }
