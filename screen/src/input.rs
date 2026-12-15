@@ -4,14 +4,17 @@
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::gfx::{H, W};
 
 pub const TOUCH_DEV: &str = "/dev/input/event3";
 pub const POWER_DEV: &str = "/dev/input/event0";
 const KEY_POWER: u16 = 116;
+const POWER_HOLD_MS: u64 = 1500;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Event {
@@ -20,6 +23,8 @@ pub enum Event {
     Up(f32, f32),
     /// Power key released after `ms` milliseconds.
     Power(u64),
+    /// Power key held down past `POWER_HOLD_MS` (fires before release).
+    PowerHold,
 }
 
 fn records(dev: &str, mut on: impl FnMut(u16, u16, i32)) {
@@ -67,16 +72,32 @@ pub fn touch(tx: Sender<Event>, rotate: bool) {
     });
 }
 
-/// Power key thread: reports each press with its duration.
+/// Power key thread: fires `PowerHold` while held past `POWER_HOLD_MS`, or `Power(ms)` on release.
 pub fn power(tx: Sender<Event>) {
     let mut pressed: Option<Instant> = None;
+    let press_gen = Arc::new(AtomicU64::new(0));
+    let hold_fired = Arc::new(AtomicBool::new(false));
     records(POWER_DEV, |typ, code, val| {
         if typ == 1 && code == KEY_POWER {
-            if val == 1 {
+            if val == 1 && pressed.is_none() {
                 pressed = Some(Instant::now());
+                hold_fired.store(false, Ordering::SeqCst);
+                let my_gen = press_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                let g = Arc::clone(&press_gen);
+                let hf = Arc::clone(&hold_fired);
+                let t = tx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(POWER_HOLD_MS));
+                    if g.load(Ordering::SeqCst) == my_gen && !hf.swap(true, Ordering::SeqCst) {
+                        let _ = t.send(Event::PowerHold);
+                    }
+                });
             } else if val == 0 {
+                press_gen.fetch_add(1, Ordering::SeqCst);
                 if let Some(t) = pressed.take() {
-                    let _ = tx.send(Event::Power(t.elapsed().as_millis() as u64));
+                    if !hold_fired.swap(false, Ordering::SeqCst) {
+                        let _ = tx.send(Event::Power(t.elapsed().as_millis() as u64));
+                    }
                 }
             }
         }

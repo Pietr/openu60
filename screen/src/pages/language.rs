@@ -1,11 +1,8 @@
-//! Language selection screens:
-//! - First-run full-screen picker (`draw_setup`), shown only when no language is saved yet.
-//! - Settings sub-page (`draw_settings`), accessible anytime from Settings -> Language.
+//! First-run full-screen language selection wizard (`draw_setup`), shown only when no language is saved yet.
 
-use super::{back_header, button, Action, Hits};
+use super::{button, Action, Hits};
 use crate::gfx::{palette, rounded_rect, Align, Canvas, FontId, Rgba};
 use crate::i18n::{tr, Lang};
-use crate::model::Status;
 
 pub fn draw_globe(c: &mut Canvas, cx: f32, cy: f32, r: f32, col: Rgba) {
     if let Some(circle) = tiny_skia::PathBuilder::from_circle(cx, cy, r) {
@@ -78,20 +75,5 @@ pub fn draw_setup(c: &mut Canvas, selected: Lang) -> Hits {
 
     let confirm_rect = button(c, x, 396.0, w, 48.0, tr(selected, "lang.setup.confirm"), palette::BLUE);
     hits.push((Action::ConfirmLang(selected), confirm_rect));
-    hits
-}
-
-/// Settings -> Language sub-page: switches immediately without restarting.
-pub fn draw_settings(c: &mut Canvas, s: &Status) -> Hits {
-    let mut hits = Hits::new();
-    back_header(c, tr(s.lang, "lang.page.title"), &mut hits);
-    let (x, w) = (14.0, 292.0);
-    for (i, lang) in Lang::ALL.iter().enumerate() {
-        let y = 92.0 + i as f32 * 72.0;
-        let rect = draw_lang_card(c, x, y, w, *lang, *lang == s.lang);
-        hits.push((Action::SetLang(*lang), rect));
-    }
-    c.glass(x, 320.0, w, 54.0, 16.0);
-    c.text(FontId::Sans, tr(s.lang, "lang.page.note"), 160.0, 352.0, 11.0, palette::DIM, Align::Center);
     hits
 }

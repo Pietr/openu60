@@ -27,36 +27,9 @@ fn main() {
     };
     let pages: Vec<(&str, Box<dyn Fn(&mut Canvas)>)> = vec![
         ("0-lang-setup", Box::new(|c: &mut Canvas| { pages::language::draw_setup(c, s.lang); })),
-        ("1-cover", Box::new(|c: &mut Canvas| pages::cover::draw(c, &s))),
-        ("2-network", Box::new(|c: &mut Canvas| pages::network::draw(c, &s, 0, pages::PAGE_COUNT))),
-        ("2b-sms", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, None, 0, 1, pages::PAGE_COUNT); })),
-        ("2c-sms-thread", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("+61 412 345 678"))), 0, 1, pages::PAGE_COUNT); })),
-        ("2d-sms-long", Box::new(|c: &mut Canvas| { pages::sms::draw(c, &s, Some(pages::Sub::Sms(pages::sms::thread_key("10086"))), 0, 1, pages::PAGE_COUNT); })),
-        ("3-wifi", Box::new(|c: &mut Canvas| { pages::wifi::draw(c, &s, 2, pages::PAGE_COUNT); })),
-        ("4-charge", Box::new(|c: &mut Canvas| { pages::charge::draw(c, &s, 3, pages::PAGE_COUNT); })),
-        ("4b-charge-bypass", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 80; m.charging = true; m.charger_connected = true; m.bypass = true; m.battery_watts = 0.0; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
-        ("4c-charge-normal", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 62; m.charging = true; m.charger_connected = true; m.battery_watts = 11.2; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
-        ("4d-charge-slow", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 41; m.charging = true; m.charger_connected = true; m.slow_charge = true; m.battery_watts = 1.9; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
-        ("4e-charge-low", Box::new(|c: &mut Canvas| { let mut m = s.clone(); m.battery = 12; m.charging = false; pages::charge::draw(c, &m, 3, pages::PAGE_COUNT); })),
-        ("5-adblock", Box::new(|c: &mut Canvas| { pages::adblock::draw(c, &s, 4, pages::PAGE_COUNT); })),
-        ("5-pair", Box::new(|c: &mut Canvas| { pages::pair::draw(c, &s, 5, pages::PAGE_COUNT); })),
-        ("6-settings", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), None, 6, pages::PAGE_COUNT); })),
-        ("6b-appearance", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Appearance), 6, pages::PAGE_COUNT); })),
-        ("6c-display", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Display), 6, pages::PAGE_COUNT); })),
-        ("6d-advanced", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Advanced), 6, pages::PAGE_COUNT); })),
-        ("6g-language", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Language), 6, pages::PAGE_COUNT); })),
+        ("1-md-cover", Box::new(|c: &mut Canvas| { ui::screens::cover::draw(c, &s); })),
         ("7-usb-prompt", Box::new(|c: &mut Canvas| { pages::usb::draw(c, &s); })),
-        ("6f-usb", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Usb), 6, pages::PAGE_COUNT); })),
-        ("6e-time", Box::new(|c: &mut Canvas| { pages::more::draw(c, &s, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 6, pages::PAGE_COUNT); })),
-        ("6f-time-manual", Box::new(|c: &mut Canvas| {
-            let mut m = s.clone();
-            m.clock.manual = true;
-            m.clock.source = "manual".into();
-            m.clock.offset_min = 480;
-            m.clock.zone = "UTC+08:00".into();
-            pages::more::draw(c, &m, &openu60_screen::settings::Settings::default(), Some(pages::Sub::Time), 6, pages::PAGE_COUNT);
-        })),
-        ("7-call", Box::new(|c: &mut Canvas| { pages::network::draw(c, &s, 0, pages::PAGE_COUNT); pages::call::draw(c, &Call { number: "138 0013 8000".into(), state: CallState::Incoming, since: std::time::Instant::now() }, s.lang); })),
+        ("7-call", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Dashboard, None); pages::call::draw(c, &Call { number: "138 0013 8000".into(), state: CallState::Incoming, since: std::time::Instant::now() }, s.lang); })),
         // The Material panel: every tab and every detail page, at the device size.
         ("8-md-home", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Dashboard, None); })),
         ("8-md-network", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, None); })),
@@ -66,6 +39,24 @@ fn main() {
         ("8b-md-signal", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Signal)); })),
         ("8c-md-charging", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::System, Some(ui::navigation::Detail::Charging)); })),
         ("8d-md-about", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Settings, Some(ui::navigation::Detail::About)); })),
+        ("8e-md-sms", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Dashboard, Some(ui::navigation::Detail::Sms)); })),
+        ("8f-md-clients", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, Some(ui::navigation::Detail::Clients)); })),
+        ("8g-md-mihomo", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Mihomo)); })),
+        ("8h-md-tailscale", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Tailscale)); })),
+        ("8i-md-doh", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Doh)); })),
+        ("8j-md-adblock", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Adblock)); })),
+        ("8k-md-sim", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Sim)); })),
+        ("8n-md-operators", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Operators)); })),
+        ("8r-md-bands", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::BandLock)); })),
+        ("8s-md-speedtest", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Speedtest)); })),
+        ("8t-md-sigdetect", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::SignalDetect)); })),
+        ("8u-md-apn", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::Apn)); })),
+        ("8v-md-simpin", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Network, Some(ui::navigation::Detail::SimPin)); })),
+        ("8l-md-processes", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::System, Some(ui::navigation::Detail::Processes)); })),
+        ("8m-md-pair", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, Some(ui::navigation::Detail::Pair)); })),
+        ("8o-md-wifi-cfg", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, Some(ui::navigation::Detail::WifiSettings)); })),
+        ("8p-md-ch-2g", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, Some(ui::navigation::Detail::WifiChannels(false))); })),
+        ("8q-md-ch-5g", Box::new(|c: &mut Canvas| { panel(c, &s, ui::navigation::Tab::Wifi, Some(ui::navigation::Detail::WifiChannels(true))); })),
     ];
     for (name, draw) in pages {
         let mut c = Canvas::new(&fonts);

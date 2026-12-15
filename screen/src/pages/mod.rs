@@ -1,18 +1,11 @@
-pub mod adblock;
 pub mod call;
-pub mod charge;
-pub mod cover;
 pub mod language;
-pub mod more;
-pub mod usb;
-pub mod network;
-pub mod pair;
 pub mod sms;
-pub mod wifi;
+pub mod usb;
 
 use crate::gfx::{palette, Align, Canvas, FontId, Rgba};
 use crate::i18n::{tr, Lang};
-use crate::model::{BatteryLook, Status};
+use crate::model::Status;
 
 /// Something a tap on the screen asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,9 +30,10 @@ pub enum Action {
     /// Minutes; 0 means "until 7 tomorrow morning".
     AdblockPause(u32),
     AdblockResume,
-    Open(Sub),
-    Back,
-    Theme(String),
+    AdblockAllowDomain(String),
+    AdblockRemoveAllow(String),
+    AdblockClearAllow,
+    AdblockSetSource(usize),
     ToggleWakeCover,
     ToggleBatteryPct,
     ToggleSpeedUnit,
@@ -53,10 +47,6 @@ pub enum Action {
     TzStep(i32),
     TimeAutoToggle,
     SyncNow,
-    /// Open a conversation on the 短信 page (its `sms::thread_key`).
-    SmsOpen(u64),
-    /// -1 up / 1 down: list pages, or older / newer messages in a conversation.
-    SmsScroll(i32),
     /// Mark these messages read on the router.
     SmsMarkRead(Vec<i64>),
     /// Select a language in the first-run setup screen.
@@ -65,70 +55,191 @@ pub enum Action {
     ConfirmLang(Lang),
     /// Switch language immediately from Settings -> Language.
     SetLang(Lang),
+    // Extended Material Design actions
+    ModemDataToggle,
+    AirplaneToggle,
+    NetworkMode(String),
+    Wifi7Toggle,
+    WifiGuestToggle,
+    RelayDisconnect,
+    DohToggle,
+    DohClearCache,
+    TailscaleToggle,
+    MihomoStart,
+    MihomoStop,
+    MihomoRestart,
+    MihomoPanic,
+    MihomoSelectProxy(String, String),
+    MihomoRefreshProxies,
+    CellNeighborsScan,
+    CellLockReset,
+    CellBandReset,
+    OosPolicyToggle,
+    ConnWatchdogToggle,
+    PowerSaveToggle,
+    FastBootToggle,
+    AutoSleepToggle,
+    AutoSleepTimeout(String),
+    KillBloat,
+    RefreshTop,
+    RefreshClients,
+    UpdateCheck,
+    UpdateApply,
+    PushTest,
+    CallAnswer,
+    CallMuteToggle,
+    SmsDelete(Vec<i64>),
+    OperatorAuto,
+    OperatorScan,
+    OperatorRegister(String, String, String),
+    WifiMasterToggle,
+    WifiRadioToggle(bool), // true = 5G, false = 2.4G
+    WifiTxPower(bool, String),
+    WifiChannel(bool, String),
+    WifiWidth(bool, String),
+    WifiEnc(bool, String),
+    WifiHiddenToggle(bool),
+    WifiGuestHiddenToggle,
+    WifiGuestIsolateToggle,
+    WifiGuestDuration(String),
+    BandLockTab(bool),
+    BandSelectToggle(bool, String),
+    BandSelectAll(bool),
+    BandSelectClear(bool),
+    BandApply(bool),
+    RoamToggle,
+    CellLockNeighbor(String, String, String),
+    StcToggle,
+    StcReset,
+    SignalDetectStart,
+    SignalDetectStop,
+    SpeedtestSelectServer(Option<u64>),
+    SpeedtestStart,
+    SpeedtestStop,
+    SpeedtestRefreshServers,
+    ApnModeSet(bool),
+    ApnActivate(String),
+    VoiceUnlockToggle,
+    FirewallToggle,
+    UpnpToggle,
+    QosToggle,
+    SimPinKey(char),
+    SimPinSubmit,
+    DataPlanToggle,
+    DataPlanQuota(u64),
+    DataPlanDaily(u64),
+    DataPlanResetDay(u8),
+    // T9 universal input
+    OpenT9(crate::t9::T9Field),
+    T9Key(char),
+    T9TabSymbols,
+    T9TabLetters,
+    T9TabDigits,
+    T9CursorLeft,
+    T9Backspace,
+    T9Confirm,
+    // Wi-Fi SSID / password & show toggle
+    WifiToggleShowKeys,
+    WifiSetSsid(bool, String),
+    WifiSetKey(bool, String),
+    WifiGuestSetSsid(String),
+    WifiGuestSetKey(String),
+    // Battery / System
+    ChargeStopToggle,
+    FactoryReset,
+    // SMS & Forwarding
+    SmsPrepareReply(String),
+    SmsSendDraft,
+    SmsForwardToggle,
+    SmsForwardRuleToggle(u64, bool),
+    SmsForwardClearLog,
+    SmsForwardRetry(usize),
+    SmsForwardTest(String),
+    SmsForwardRefresh,
+    // DoH & Mihomo
+    DohSetUpstream(String),
+    DohRefreshCache,
+    MihomoClearLogs,
+    MihomoClearSafeMode,
+    // SIM, USSD, STK
+    SimSubTab(u8),
+    SimPinChangeSubmit,
+    SimPukSubmit,
+    SimPinModeToggle(String),
+    UssdSend(String),
+    UssdRespond(String),
+    UssdCancel,
+    StkRefresh,
+    StkSelect(u64),
+    StkBack,
+    StkCancel,
+    // Cell Lock, STC params, APN
+    CellLockLteDraft,
+    CellLockNrDraft,
+    StcParamStep(u8, i32),
+    StcParamsSave,
+    ApnPdpCycle,
+    ApnCreate,
+    ApnDelete(String),
+    // Router config (DNS, LAN, Firewall, DMZ, VPN, Domain Filter, LAN ping)
+    RouterDnsModeToggle,
+    RouterDnsSave,
+    RouterLanSave,
+    RouterDhcpToggle,
+    RouterFwLevel(String),
+    RouterNatToggle,
+    RouterDmzToggle,
+    RouterDmzSave,
+    RouterVpnToggle(u8),
+    RouterDomainFilterToggle,
+    RouterDomainFilterMode,
+    RouterDomainFilterAdd(String),
+    RouterDomainFilterDel(String),
+    LanPingRun,
+    // AT Terminal & Scheduler
+    AtRun(String),
+    AtRefreshPort,
+    SchedulerToggle(String, bool),
+    SchedulerDelete(String),
+    SchedulerPresetCycle,
+    SchedulerCreatePreset,
+    SchedulerRefresh,
+    SchedulerDaysCycle,
+    // Wi-Fi repeater T9 join
+    RelayJoinPrompt(String),
+    RelayJoinWithPsk(String, String),
+    // Voice Dialer & DTMF
+    DialKey(char),
+    DialBackspace,
+    DialClear,
+    DialSubmit,
+    DialMicCycle,
+    DialVonrToggle,
+    CallDtmf(char),
+    // Port forwarding
+    PortFwdSwitchToggle,
+    PortFwdProtoCycle,
+    PortFwdCreate,
+    PortFwdDelete(String),
+    // Tailscale, Mihomo, DoH, SIM NCK, LAN speed, SMS Forward rules, MMS
+    TailscaleLoginUrl,
+    TailscaleSetHostname(String),
+    TailscaleLogout,
+    MihomoSetMode(String),
+    MihomoRefreshLogs,
+    DohToggleCache,
+    DohSetTimeout(u32),
+    SimUnlockSubmit(String),
+    LanSpeedRun,
+    SmsFwdRuleTypeCycle,
+    SmsFwdRuleCreate,
+    SmsFwdRuleDelete(u64),
+    MmsRefresh,
+    MmsRetry(u64),
+    MmsDelete(u64),
 }
 
 pub type Hits = Vec<(Action, [f32; 4])>;
-
-/// Sub-pages of the settings page.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sub {
-    Appearance,
-    Display,
-    Advanced,
-    Time,
-    Usb,
-    Language,
-    /// A conversation on the 短信 page.
-    Sms(u64),
-}
-
-/// "‹ 设置" back link at the top left of a sub-page.
-pub fn back_header(c: &mut Canvas, title: &str, hits: &mut Hits) {
-    let mut pb = tiny_skia::PathBuilder::new();
-    pb.move_to(26.0, 52.0);
-    pb.line_to(19.0, 59.0);
-    pb.line_to(26.0, 66.0);
-    if let Some(p) = pb.finish() {
-        c.stroke_path(&p, palette::SKY, 2.2);
-    }
-    c.text(FontId::Sans, title, 38.0, 66.0, 20.0, palette::WHITE, Align::Left);
-    hits.push((Action::Back, [0.0, 36.0, 200.0, 44.0]));
-}
-
-/// Small tile with an icon square, a title and a note; `on` adds a switch.
-pub fn tile(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, icon: (&str, Rgba), title: &str, note: &str, on: Option<bool>) -> [f32; 4] {
-    c.glass(x, y, w, h, 16.0);
-    let mut tx = x + 12.0;
-    if !icon.0.is_empty() {
-        c.rrect(x + 10.0, y + (h - 30.0) / 2.0, 30.0, 30.0, 9.0, icon.1);
-        c.text(FontId::Sans, icon.0, x + 25.0, y + h / 2.0 + 5.0, 14.0, palette::WHITE, Align::Center);
-        tx = x + 48.0;
-    }
-    let (ty, has_note) = if note.is_empty() { (y + h / 2.0 + 5.0, false) } else { (y + h / 2.0 - 1.0, true) };
-    c.text(FontId::Sans, title, tx, ty, 13.0, palette::TEXT, Align::Left);
-    if has_note {
-        c.text(FontId::Sans, note, tx, ty + 16.0, 10.0, palette::DIM, Align::Left);
-    }
-    if let Some(v) = on {
-        let sx = x + w - 44.0;
-        c.rrect(sx, y + (h - 22.0) / 2.0, 36.0, 22.0, 11.0, if v { palette::BLUE } else { Rgba(255, 255, 255, 50) });
-        c.circle(if v { sx + 25.0 } else { sx + 11.0 }, y + h / 2.0, 9.0, palette::WHITE);
-    }
-    [x, y, w, h]
-}
-
-pub fn chevron(c: &mut Canvas, x: f32, y: f32) {
-    let mut pb = tiny_skia::PathBuilder::new();
-    pb.move_to(x - 4.0, y - 6.0);
-    pb.line_to(x + 2.0, y);
-    pb.line_to(x - 4.0, y + 6.0);
-    if let Some(p) = pb.finish() {
-        c.stroke_path(&p, palette::DIM, 1.8);
-    }
-}
-
-/// Page count in swipe order (the cover comes before them).
-pub const PAGE_COUNT: usize = 7;
 
 pub fn net_type_label(s: &Status) -> &str {
     if s.net_type == "NO_SERVICE" || s.net_type.is_empty() {
@@ -136,159 +247,6 @@ pub fn net_type_label(s: &Status) -> &str {
     } else {
         &s.net_type
     }
-}
-
-pub fn header(c: &mut Canvas, title: &str) {
-    c.text(FontId::Sans, title, 18.0, 66.0, 22.0, palette::WHITE, Align::Left);
-}
-
-/// Card row with a label, an optional note and a switch on the right; returns its hit box.
-pub fn switch_row(c: &mut Canvas, x: f32, y: f32, w: f32, label: &str, note: &str, on: bool) -> [f32; 4] {
-    let h = if note.is_empty() { 52.0 } else { 62.0 };
-    c.glass(x, y, w, h, 16.0);
-    let ty = if note.is_empty() { y + 32.0 } else { y + 27.0 };
-    c.text(FontId::Sans, label, x + 14.0, ty, 14.0, palette::TEXT, Align::Left);
-    if !note.is_empty() {
-        c.text(FontId::Sans, note, x + 14.0, y + 47.0, 11.0, palette::DIM, Align::Left);
-    }
-    c.toggle(x + w - 58.0, y + (h - 26.0) / 2.0, on);
-    [x, y, w, h]
-}
-
-/// Top bar. `clock` shows the time on the left (inner pages); the cover shows the carrier
-/// there instead because its big clock is right below.
-pub fn status_bar(c: &mut Canvas, s: &Status, clock: bool) {
-    let y = 24.0;
-    if clock {
-        c.text(FontId::Digits, &format!("{:02}:{:02}", s.hour, s.minute), 18.0, y + 2.0, 19.0, palette::TEXT, Align::Left);
-    } else {
-        signal_bars(c, 18.0, y - 11.0, s.bars);
-        let w = c.text(FontId::Sans, &format!("{} {}", s.carrier, net_type_label(s)), 42.0, y, 13.0, palette::TEXT, Align::Left);
-        if s.wifi_uplink {
-            let label = if s.uplink_mode == "client" { "Wi-Fi" } else { tr(s.lang, "status.relay") };
-            wifi_bars(c, 52.0 + w, y - 1.0, s.wifi_uplink_signal);
-            c.text(FontId::Sans, label, 62.0 + w, y, 11.0, palette::MINT, Align::Left);
-        }
-    }
-    let mut x = 302.0;
-    battery_icon(c, x - 24.0, y - 10.0, s.battery, s.battery_look());
-    x -= 30.0;
-    if clock && s.battery_pct {
-        x -= c.text(FontId::Digits, &format!("{}%", s.battery), x, y + 1.0, 13.0, palette::TEXT, Align::Right) + 8.0;
-    }
-    if clock {
-        signal_bars(c, x - 16.0, y - 11.0, s.bars);
-        x -= 20.0;
-        x -= c.text(FontId::Digits, net_type_label(s), x, y + 1.0, 14.0, palette::TEXT, Align::Right) + 4.0;
-        if s.roaming && !s.wifi_uplink {
-            x -= c.text(FontId::Sans, "R", x, y, 10.0, palette::AMBER, Align::Right) + 6.0;
-        }
-        uplink_icon(c, x, y, s);
-    } else {
-        c.text(FontId::Digits, &format!("{}%", s.battery), x, y + 1.0, 14.0, palette::TEXT, Align::Right);
-    }
-}
-
-/// Wi-Fi fan plus relay / Wi-Fi label right-aligned at `x` when the internet comes from Wi-Fi.
-fn uplink_icon(c: &mut Canvas, x: f32, y: f32, s: &Status) {
-    if !s.wifi_uplink {
-        return;
-    }
-    let label = if s.uplink_mode == "client" { "Wi-Fi" } else { tr(s.lang, "status.relay") };
-    let w = c.text(FontId::Sans, label, x, y, 10.0, palette::MINT, Align::Right);
-    wifi_bars(c, x - w - 9.0, y - 1.0, s.wifi_uplink_signal);
-}
-
-pub fn signal_bars(c: &mut Canvas, x: f32, y: f32, bars: u8) {
-    for i in 0..4u8 {
-        // 3.5 … 10 px, the cap height of the 13 px status text, bottoms on its baseline.
-        let h = 3.5 + i as f32 * 2.2;
-        let col = if i < bars { palette::TEXT } else { Rgba(255, 255, 255, 70) };
-        c.rrect(x + i as f32 * 4.0, y + 11.0 - h, 3.0, h, 1.0, col);
-    }
-}
-
-pub fn wifi_bars(c: &mut Canvas, x: f32, y: f32, dbm: i32) {
-    let bars = if dbm >= -55 { 3 } else if dbm >= -67 { 2 } else if dbm >= -78 { 1 } else { 0 };
-    for i in 0..3 {
-        let r = 2.8 + i as f32 * 2.8;
-        let col = if i < bars.max(1) { palette::TEXT } else { Rgba(255, 255, 255, 60) };
-        let mut pb = tiny_skia::PathBuilder::new();
-        let steps = 10;
-        for k in 0..=steps {
-            let a = -std::f32::consts::FRAC_PI_4 * 3.0 + std::f32::consts::FRAC_PI_2 * k as f32 / steps as f32;
-            let (px, py) = (x + r * a.cos(), y + r * a.sin());
-            if k == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
-        }
-        if let Some(p) = pb.finish() {
-            c.stroke_path(&p, col, 1.7);
-        }
-    }
-    c.circle(x, y, 1.5, palette::TEXT);
-}
-
-pub fn battery_icon(c: &mut Canvas, x: f32, y: f32, pct: u8, look: BatteryLook) {
-    let tint = match look {
-        BatteryLook::Charging | BatteryLook::Bypass => Some(palette::SKY),
-        BatteryLook::Slow => Some(palette::AMBER),
-        BatteryLook::Idle => None,
-    };
-    let outline = tint.map(|t| t.alpha(0.9)).unwrap_or(Rgba(255, 255, 255, 150));
-    c.stroke_path(&crate::gfx::rounded_rect(x + 0.5, y + 0.5, 21.0, 11.0, 3.0), outline, 1.0);
-    c.rrect(x + 22.5, y + 3.5, 2.0, 4.0, 1.0, outline);
-    // Low battery stays red unless power is coming in.
-    let fill = tint.unwrap_or(if pct <= 15 { palette::RED } else { palette::TEXT });
-    let w = 17.0 * pct.min(100) as f32 / 100.0;
-    if w > 0.5 {
-        c.rrect(x + 2.5, y + 2.5, w, 7.0, 1.5, fill);
-    }
-    let (cx, cy) = (x + 11.0, y + 6.0);
-    match look {
-        BatteryLook::Bypass => shield_mark(c, cx, cy, 4.2),
-        BatteryLook::Charging | BatteryLook::Slow => bolt_mark(c, cx, cy, 4.4),
-        BatteryLook::Idle => {}
-    }
-}
-
-/// White mark with a dark rim so it reads on the fill and on the empty part alike.
-fn mark(c: &mut Canvas, pts: &[(f32, f32)]) {
-    let mut pb = tiny_skia::PathBuilder::new();
-    for (i, (px, py)) in pts.iter().enumerate() {
-        if i == 0 { pb.move_to(*px, *py) } else { pb.line_to(*px, *py) }
-    }
-    pb.close();
-    if let Some(p) = pb.finish() {
-        c.stroke_path(&p, Rgba(10, 16, 28, 220), 1.3);
-        c.fill_path(&p, palette::WHITE);
-    }
-}
-
-/// Shield, `h` is half the height.
-pub fn shield_mark(c: &mut Canvas, cx: f32, cy: f32, h: f32) {
-    let w = h * 0.82;
-    mark(c, &[
-        (cx, cy - h),
-        (cx + w, cy - h * 0.62),
-        (cx + w, cy + h * 0.05),
-        (cx + w * 0.62, cy + h * 0.62),
-        (cx, cy + h),
-        (cx - w * 0.62, cy + h * 0.62),
-        (cx - w, cy + h * 0.05),
-        (cx - w, cy - h * 0.62),
-    ]);
-}
-
-/// Lightning bolt, `h` is half the height.
-pub fn bolt_mark(c: &mut Canvas, cx: f32, cy: f32, h: f32) {
-    let w = h * 0.62;
-    mark(c, &[
-        (cx + w * 0.35, cy - h),
-        (cx - w, cy + h * 0.12),
-        (cx - w * 0.05, cy + h * 0.12),
-        (cx - w * 0.35, cy + h),
-        (cx + w, cy - h * 0.12),
-        (cx + w * 0.05, cy - h * 0.12),
-    ]);
 }
 
 pub fn button(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, label: &str, fill: Rgba) -> [f32; 4] {

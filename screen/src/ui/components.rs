@@ -28,6 +28,19 @@ pub enum Icon {
     Info,
     Shield,
     Power,
+    Messages,
+    Phone,
+    Lock,
+    Globe,
+    Users,
+    Qr,
+    Refresh,
+    Trash,
+    Layers,
+    Plane,
+    Update,
+    Tune,
+    ShieldOff,
 }
 
 /// What sits at the right end of a list row.
@@ -66,26 +79,39 @@ pub fn background(c: &mut Canvas) {
     c.rect(0.0, 0.0, crate::gfx::W as f32, crate::gfx::H as f32, color::SURFACE);
 }
 
-/// Top app bar: title on the left, a small meta line under it, a trailing value on the right.
-/// Two baselines inside 44 dp: the title sits on top, the meta strip right below it.
+/// Top app bar: single compact row with title on the left and meta/clock/trailing on the right.
 pub fn app_bar(c: &mut Canvas, title: &str, meta: &str, trailing: &str) {
+    app_bar_ex(c, title, meta, trailing, false);
+}
+
+pub fn app_bar_ex(c: &mut Canvas, title: &str, meta: &str, trailing: &str, has_back: bool) {
     let w = crate::gfx::W as f32;
-    let h = theme::APP_BAR_H;
-    // Painted down to the content band, not just to `h`: the row that scrolls past must be
-    // covered by the bar, never show through the seam between the bar and the first row.
     let fill = theme::content_top();
+    let baseline = (fill - 1.0) / 2.0 + 5.5;
+    // Painted down to the content band so scrolled cards stay covered right up to the divider.
     c.rect(0.0, 0.0, w, fill, color::SURFACE);
     c.rect(0.0, fill - 1.0, w, 1.0, color::OUTLINE_VARIANT);
-    let title_w = if trailing.is_empty() { w - 2.0 * theme::MARGIN } else { w - 2.0 * theme::MARGIN - 44.0 };
-    let title = ellipsize(c, FontId::Sans, title, type_scale::HEADLINE, title_w.max(0.0));
-    c.text(FontId::Sans, &title, theme::MARGIN, h - 24.0, type_scale::HEADLINE, color::ON_SURFACE, Align::Left);
-    if !meta.is_empty() {
-        let meta = ellipsize(c, FontId::Sans, meta, type_scale::LABEL, w - 2.0 * theme::MARGIN);
-        c.text(FontId::Sans, &meta, theme::MARGIN, h - 9.0, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Left);
-    }
+
+    let left = if has_back { theme::MARGIN + 22.0 } else { theme::MARGIN };
+    let mut right_edge = w - theme::MARGIN;
+
     if !trailing.is_empty() {
-        c.text(FontId::Digits, trailing, w - theme::MARGIN, h - 23.0, type_scale::TITLE, color::ON_SURFACE, Align::Right);
+        let tw = c.fonts.measure(FontId::Digits, trailing, type_scale::BODY);
+        c.text(FontId::Digits, trailing, right_edge, baseline, type_scale::BODY, color::ON_SURFACE, Align::Right);
+        right_edge -= tw + 6.0;
     }
+
+    if !meta.is_empty() {
+        let max_meta = ((w - left) * 0.48).min((right_edge - left - 8.0).max(0.0));
+        let meta = ellipsize(c, FontId::Sans, meta, type_scale::LABEL, max_meta);
+        let mw = c.fonts.measure(FontId::Sans, &meta, type_scale::LABEL);
+        c.text(FontId::Sans, &meta, right_edge, baseline - 0.5, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Right);
+        right_edge -= mw + 8.0;
+    }
+
+    let title_w = (right_edge - left).max(0.0);
+    let title = ellipsize(c, FontId::Sans, title, 15.5, title_w);
+    c.text(FontId::Sans, &title, left, baseline, 15.5, color::ON_SURFACE, Align::Left);
 }
 
 /// Filled card: surface container body with a 1 dp outline.
@@ -271,8 +297,94 @@ pub fn big_number(c: &mut Canvas, x: f32, y: f32, value: &str, unit: &str, fg: R
 
 /// One line of "label ... value" inside a card.
 pub fn spec_row(c: &mut Canvas, x: f32, y: f32, w: f32, label: &str, value: &str, fg: Rgba) {
+    let lw = c.fonts.measure(FontId::Sans, label, type_scale::LABEL);
     c.text(FontId::Sans, label, x, y, type_scale::LABEL, color::ON_SURFACE_VARIANT, Align::Left);
-    c.text(FontId::Sans, value, x + w, y, type_scale::BODY, fg, Align::Right);
+    let avail = (w - lw - 8.0).max(20.0);
+    let val = ellipsize(c, FontId::Sans, value, type_scale::BODY, avail);
+    c.text(FontId::Sans, &val, x + w, y, type_scale::BODY, fg, Align::Right);
+}
+
+/// Compact pill badge; returns its width.
+pub fn badge_pill(c: &mut Canvas, x: f32, y: f32, label: &str, fg: Rgba, bg: Rgba) -> f32 {
+    let tw = c.fonts.measure(FontId::Sans, label, type_scale::MICRO);
+    let bw = (tw + 12.0).max(22.0);
+    c.rrect(x, y, bw, 16.0, shape::FULL, bg);
+    c.text(FontId::Sans, label, x + bw / 2.0, y + 11.5, type_scale::MICRO, fg, Align::Center);
+    bw
+}
+
+/// Compact stat tile for 2-up or 3-up metric grids inside cards/screens.
+pub fn stat_tile(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, label: &str, value: &str, sub: &str, tint: Rgba) {
+    c.rrect(x, y, w, h, shape::MEDIUM, color::SURFACE_LOW);
+    c.stroke_path(&crate::gfx::rounded_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, shape::MEDIUM), color::OUTLINE_VARIANT, 1.0);
+    let inner = (w - 16.0).max(0.0);
+    let lbl = ellipsize(c, FontId::Sans, label, type_scale::MICRO, inner);
+    c.text(FontId::Sans, &lbl, x + 8.0, y + 16.0, type_scale::MICRO, color::ON_SURFACE_VARIANT, Align::Left);
+    let val = ellipsize(c, FontId::Digits, value, type_scale::TITLE, inner);
+    c.text(FontId::Digits, &val, x + 8.0, y + 36.0, type_scale::TITLE, tint, Align::Left);
+    if !sub.is_empty() {
+        let sub = ellipsize(c, FontId::Sans, sub, type_scale::MICRO, inner);
+        c.text(FontId::Sans, &sub, x + 8.0, y + h - 8.0, type_scale::MICRO, color::ON_SURFACE_VARIANT, Align::Left);
+    }
+}
+
+/// Thin MD3 scroll thumb along the right edge of the scrollable viewport.
+pub fn scrollbar(c: &mut Canvas, fraction: f32, content_h: f32, viewport_h: f32) {
+    if content_h <= viewport_h + 1.0 {
+        return;
+    }
+    let track_y = theme::content_top() + 4.0;
+    let track_h = viewport_h - 8.0;
+    let thumb_h = (track_h * (viewport_h / content_h)).clamp(22.0, track_h * 0.65);
+    let ty = track_y + (track_h - thumb_h) * fraction.clamp(0.0, 1.0);
+    c.rrect(crate::gfx::W as f32 - 4.0, ty, 2.5, thumb_h, 1.25, color::OUTLINE.alpha(0.55));
+}
+
+/// Modal confirmation dialog over the whole screen; returns `(cancel_rect, confirm_rect)`.
+pub fn confirm_dialog(c: &mut Canvas, title: &str, body: &str, cancel_lbl: &str, confirm_lbl: &str, danger: bool) -> ([f32; 4], [f32; 4]) {
+    c.rect(0.0, 0.0, crate::gfx::W as f32, crate::gfx::H as f32, Rgba(6, 8, 12, 196));
+    let (x, w) = (24.0, crate::gfx::W as f32 - 48.0);
+    let h = 164.0;
+    let y = (crate::gfx::H as f32 - h) / 2.0;
+    c.rrect(x, y, w, h, shape::EXTRA_LARGE, color::SURFACE_HIGH);
+    c.stroke_path(&crate::gfx::rounded_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, shape::EXTRA_LARGE), color::OUTLINE_VARIANT, 1.0);
+    let title = ellipsize(c, FontId::Sans, title, type_scale::HEADLINE, w - 32.0);
+    c.text(FontId::Sans, &title, x + 18.0, y + 34.0, type_scale::HEADLINE, color::ON_SURFACE, Align::Left);
+    // Wrap body across up to 2 lines.
+    let lines = crate::pages::sms::wrap(&c.fonts, body, type_scale::BODY, w - 36.0);
+    for (i, line) in lines.iter().take(3).enumerate() {
+        c.text(FontId::Sans, line, x + 18.0, y + 58.0 + i as f32 * 16.0, type_scale::BODY, color::ON_SURFACE_VARIANT, Align::Left);
+    }
+    let bw = (w - 36.0 - space::X2) / 2.0;
+    let by = y + h - 50.0;
+    let r_cancel = button(c, x + 18.0, by, bw, 36.0, cancel_lbl, color::SECONDARY_CONTAINER, color::ON_SECONDARY_CONTAINER);
+    let (cfill, cfg) = if danger {
+        (color::ERROR_CONTAINER, color::ON_ERROR_CONTAINER)
+    } else {
+        (color::PRIMARY_CONTAINER, color::ON_PRIMARY_CONTAINER)
+    };
+    let r_confirm = button(c, x + 18.0 + bw + space::X2, by, bw, 36.0, confirm_lbl, cfill, cfg);
+    (r_cancel, r_confirm)
+}
+
+/// Renders a scannable QR code centered at `cx` with side `size`.
+pub fn qr_code(c: &mut Canvas, cx: f32, y: f32, size: f32, payload: &str) -> f32 {
+    let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) else {
+        return 0.0;
+    };
+    let n = code.width();
+    let cell = (size / (n as f32 + 2.0)).floor().max(1.0);
+    let total = cell * (n as f32 + 2.0);
+    let qx = cx - total / 2.0;
+    c.rrect(qx, y, total, total, shape::MEDIUM, Rgba::rgb(245, 247, 250));
+    let colors = code.to_colors();
+    for (i, col) in colors.iter().enumerate() {
+        if *col == qrcode::Color::Dark {
+            let (rx, ry) = ((i % n) as f32, (i / n) as f32);
+            c.rect(qx + (rx + 1.0) * cell, y + (ry + 1.0) * cell, cell, cell, Rgba::rgb(12, 16, 26));
+        }
+    }
+    total
 }
 
 /// Draws one icon centred at (cx, cy) with a `size` box and `col` stroke.
@@ -299,24 +411,21 @@ pub fn draw_icon(c: &mut Canvas, cx: f32, cy: f32, size: f32, kind: Icon, col: R
             }
         }
         Icon::Wifi => {
-            for (i, r) in [0.35f32, 0.62, 0.9].iter().enumerate() {
+            let ay = cy + s * 0.56;
+            for r in [0.42f32, 0.80, 1.18] {
                 let r = s * r;
-                let steps = 9;
+                let steps = 10;
                 for k in 0..=steps {
                     let a = -std::f32::consts::FRAC_PI_4 * 3.0 + std::f32::consts::FRAC_PI_2 * k as f32 / steps as f32;
-                    let (px, py) = (cx + r * a.cos(), cy + s * 0.35 - r * -a.sin() * -1.0);
-                    let (px, py) = (px, py);
+                    let (px, py) = (cx + r * a.cos(), ay + r * a.sin());
                     if k == 0 {
                         pb.move_to(px, py)
                     } else {
                         pb.line_to(px, py)
                     }
                 }
-                if i == 0 {
-                    pb.move_to(cx + 1.6, cy + s * 0.72);
-                    pb.line_to(cx - 1.6, cy + s * 0.72);
-                }
             }
+            c.circle(cx, ay, (w * 0.72).max(1.4), col);
         }
         Icon::Cpu => {
             let b = s * 0.62;
@@ -416,6 +525,138 @@ pub fn draw_icon(c: &mut Canvas, cx: f32, cy: f32, size: f32, kind: Icon, col: R
             }
             pb.move_to(cx, cy - s * 0.95);
             pb.line_to(cx, cy - s * 0.1);
+        }
+        Icon::Messages => {
+            let r = s * 0.85;
+            pb.move_to(cx - r, cy - r * 0.65);
+            pb.line_to(cx + r, cy - r * 0.65);
+            pb.line_to(cx + r, cy + r * 0.45);
+            pb.line_to(cx - r * 0.25, cy + r * 0.45);
+            pb.line_to(cx - r * 0.7, cy + r * 0.9);
+            pb.line_to(cx - r * 0.7, cy + r * 0.45);
+            pb.line_to(cx - r, cy + r * 0.45);
+            pb.close();
+        }
+        Icon::Phone => {
+            pb.move_to(cx - s * 0.65, cy - s * 0.75);
+            pb.line_to(cx - s * 0.2, cy - s * 0.75);
+            pb.line_to(cx - s * 0.05, cy - s * 0.25);
+            pb.line_to(cx - s * 0.35, cy - s * 0.05);
+            pb.line_to(cx + s * 0.05, cy + s * 0.35);
+            pb.line_to(cx + s * 0.25, cy + s * 0.05);
+            pb.line_to(cx + s * 0.75, cy + s * 0.2);
+            pb.line_to(cx + s * 0.75, cy + s * 0.65);
+            pb.line_to(cx + s * 0.3, cy + s * 0.82);
+            pb.line_to(cx - s * 0.82, cy - s * 0.3);
+            pb.close();
+        }
+        Icon::Lock => {
+            let bw = s * 0.72;
+            pb.move_to(cx - bw, cy - s * 0.05);
+            pb.line_to(cx + bw, cy - s * 0.05);
+            pb.line_to(cx + bw, cy + s * 0.85);
+            pb.line_to(cx - bw, cy + s * 0.85);
+            pb.close();
+            pb.move_to(cx - s * 0.42, cy - s * 0.05);
+            pb.line_to(cx - s * 0.42, cy - s * 0.55);
+            pb.line_to(cx, cy - s * 0.85);
+            pb.line_to(cx + s * 0.42, cy - s * 0.55);
+            pb.line_to(cx + s * 0.42, cy - s * 0.05);
+        }
+        Icon::Globe => {
+            if let Some(ring) = PathBuilder::from_circle(cx, cy, s * 0.85) {
+                c.stroke_path(&ring, col, w);
+            }
+            pb.move_to(cx - s * 0.85, cy);
+            pb.line_to(cx + s * 0.85, cy);
+            pb.move_to(cx, cy - s * 0.85);
+            pb.line_to(cx, cy + s * 0.85);
+        }
+        Icon::Users => {
+            if let Some(h1) = PathBuilder::from_circle(cx - s * 0.22, cy - s * 0.35, s * 0.32) {
+                c.stroke_path(&h1, col, w);
+            }
+            pb.move_to(cx - s * 0.82, cy + s * 0.8);
+            pb.line_to(cx - s * 0.55, cy + s * 0.22);
+            pb.line_to(cx + s * 0.12, cy + s * 0.22);
+            pb.line_to(cx + s * 0.38, cy + s * 0.8);
+            pb.move_to(cx + s * 0.48, cy - s * 0.15);
+            pb.line_to(cx + s * 0.85, cy + s * 0.65);
+        }
+        Icon::Qr => {
+            let b = s * 0.35;
+            for (ox, oy) in [(-s * 0.55, -s * 0.55), (s * 0.2, -s * 0.55), (-s * 0.55, s * 0.2)] {
+                pb.move_to(cx + ox, cy + oy);
+                pb.line_to(cx + ox + b, cy + oy);
+                pb.line_to(cx + ox + b, cy + oy + b);
+                pb.line_to(cx + ox, cy + oy + b);
+                pb.close();
+            }
+            pb.move_to(cx + s * 0.2, cy + s * 0.2);
+            pb.line_to(cx + s * 0.6, cy + s * 0.6);
+        }
+        Icon::Refresh => {
+            let steps = 14;
+            for k in 0..=steps {
+                let a = -std::f32::consts::FRAC_PI_3 + std::f32::consts::TAU * 0.78 * k as f32 / steps as f32;
+                let (px, py) = (cx + s * 0.75 * a.cos(), cy + s * 0.75 * a.sin());
+                if k == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
+            }
+            pb.move_to(cx + s * 0.38, cy - s * 0.92);
+            pb.line_to(cx + s * 0.45, cy - s * 0.42);
+            pb.line_to(cx - s * 0.02, cy - s * 0.48);
+        }
+        Icon::Trash => {
+            pb.move_to(cx - s * 0.72, cy - s * 0.45);
+            pb.line_to(cx + s * 0.72, cy - s * 0.45);
+            pb.move_to(cx - s * 0.28, cy - s * 0.78);
+            pb.line_to(cx + s * 0.28, cy - s * 0.78);
+            pb.move_to(cx - s * 0.52, cy - s * 0.45);
+            pb.line_to(cx - s * 0.42, cy + s * 0.8);
+            pb.line_to(cx + s * 0.42, cy + s * 0.8);
+            pb.line_to(cx + s * 0.52, cy - s * 0.45);
+        }
+        Icon::Layers => {
+            pb.move_to(cx, cy - s * 0.85);
+            pb.line_to(cx + s * 0.85, cy - s * 0.3);
+            pb.line_to(cx, cy + s * 0.2);
+            pb.line_to(cx - s * 0.85, cy - s * 0.3);
+            pb.close();
+            pb.move_to(cx - s * 0.85, cy + s * 0.22);
+            pb.line_to(cx, cy + s * 0.75);
+            pb.line_to(cx + s * 0.85, cy + s * 0.22);
+        }
+        Icon::Plane => {
+            pb.move_to(cx, cy - s * 0.9);
+            pb.line_to(cx, cy + s * 0.85);
+            pb.move_to(cx - s * 0.85, cy + s * 0.1);
+            pb.line_to(cx, cy - s * 0.28);
+            pb.line_to(cx + s * 0.85, cy + s * 0.1);
+            pb.move_to(cx - s * 0.38, cy + s * 0.75);
+            pb.line_to(cx + s * 0.38, cy + s * 0.75);
+        }
+        Icon::Update => {
+            pb.move_to(cx, cy - s * 0.85);
+            pb.line_to(cx, cy + s * 0.42);
+            pb.move_to(cx - s * 0.45, cy - s * 0.02);
+            pb.line_to(cx, cy + s * 0.45);
+            pb.line_to(cx + s * 0.45, cy - s * 0.02);
+            pb.move_to(cx - s * 0.75, cy + s * 0.8);
+            pb.line_to(cx + s * 0.75, cy + s * 0.8);
+        }
+        Icon::Tune => {
+            for (row, knob) in [(-s * 0.48, -s * 0.2), (0.0, s * 0.35), (s * 0.48, -s * 0.35)] {
+                pb.move_to(cx - s * 0.8, cy + row);
+                pb.line_to(cx + s * 0.8, cy + row);
+                pb.move_to(cx + knob, cy + row - s * 0.22);
+                pb.line_to(cx + knob, cy + row + s * 0.22);
+            }
+        }
+        Icon::ShieldOff => {
+            pb.move_to(cx - s * 0.75, cy - s * 0.75);
+            pb.line_to(cx + s * 0.75, cy + s * 0.75);
+            pb.move_to(cx + s * 0.75, cy - s * 0.75);
+            pb.line_to(cx - s * 0.75, cy + s * 0.75);
         }
     }
     if let Some(p) = pb.finish() {
