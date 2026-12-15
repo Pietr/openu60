@@ -50,13 +50,49 @@ pub fn load() -> Settings {
 }
 
 pub fn save(s: &Settings) {
+    write_json_atomic(&path(), s);
+}
+
+/// Locally persisted LTE / 5G NR band lock masks (since `zte-agent` exposes
+/// write-only band lock endpoints and does not read back NVRAM masks).
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BandLockPrefs {
+    pub lte: Option<Vec<String>>,
+    pub nr: Option<Vec<String>>,
+}
+
+pub fn band_lock_path() -> String {
+    format!("{HOME}/band_lock.json")
+}
+
+pub fn load_band_lock() -> BandLockPrefs {
+    std::fs::read_to_string(band_lock_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_band_lock(p: &BandLockPrefs) {
+    if p.lte.is_none() && p.nr.is_none() {
+        clear_band_lock();
+    } else {
+        write_json_atomic(&band_lock_path(), p);
+    }
+}
+
+pub fn clear_band_lock() {
+    let _ = std::fs::remove_file(band_lock_path());
+}
+
+fn write_json_atomic<T: Serialize>(dest: &str, val: &T) {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let _ = std::fs::create_dir_all(HOME);
-    let tmp = format!("{HOME}/settings.json.tmp");
+    let tmp = format!("{dest}.tmp");
     if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp) {
-        if f.write_all(serde_json::to_string_pretty(s).unwrap_or_default().as_bytes()).is_ok() {
-            let _ = std::fs::rename(&tmp, path());
+        if f.write_all(serde_json::to_string_pretty(val).unwrap_or_default().as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, dest);
         }
     }
 }

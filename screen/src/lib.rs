@@ -7,6 +7,7 @@ pub mod input;
 pub mod model;
 pub mod pages;
 pub mod settings;
+pub mod t9;
 pub mod ui;
 pub mod wallpaper;
 
